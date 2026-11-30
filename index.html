@@ -112,6 +112,27 @@ function render() {
 
 const t12 = t => { if (!t) return ''; const p = String(t).split(':'), h = +p[0]; return ((h % 12) || 12) + ':' + p[1] + ' ' + (h < 12 ? 'AM' : 'PM'); };
 const rng = (a, b) => t12(a) + ' to ' + t12(b);
+// Typed time boxes: accepts 12:30, 12.30, 1230, 12:30 pm, 6 pm, 18:30 ... returns 'HH:MM' or null
+const tmn = x => { const p = String(x).split(':'); return +p[0] * 60 + +p[1]; };
+const f24 = (h, m) => String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+function pt(s, lo, hi) {
+  const m = /^(\d{1,2})(?:[:.\s]?(\d{2}))?\s*(?:([ap])\.?\s*m?\.?)?$/.exec(String(s || '').toLowerCase().trim());
+  if (!m) return null;
+  const h = +m[1], mi = m[2] ? +m[2] : 0, sf = m[3];
+  if (mi > 59 || h > 23) return null;
+  let c;
+  if (sf) { if (h < 1 || h > 12) return null; c = [(h % 12) + (sf === 'p' ? 12 : 0)]; }
+  else if (h > 12 || h === 0) c = [h];
+  else { const a = h % 12; c = (h >= 7 && h <= 11) ? [a, a + 12] : [a + 12, a]; }
+  if (lo && hi) { const ok = c.find(x => x * 60 + mi >= tmn(lo) && x * 60 + mi <= tmn(hi)); return f24(ok !== undefined ? ok : c[0], mi); }
+  if (!sf && h >= 1 && h <= 12) return null;   // no window to guess from: ask for AM or PM
+  return f24(c[0], mi);
+}
+function pv(id, lo, hi) {
+  const v = pt($(id).value, lo, hi), e = $(id + '_p');
+  e.textContent = $(id).value.trim() === '' ? '' : v ? 'Time: ' + t12(v) : 'Please type the time like 12:30 PM';
+}
+const tin = (id, val, lo, hi) => `<input id="${id}" type="text" autocomplete="off" placeholder="for example 12:30 PM" value="${val ? t12(val) : ''}" oninput="pv('${id}','${lo || ''}','${hi || ''}')"><div class="mut" id="${id}_p"></div>`;
 function vSessions() {
   const r = S.user.role, ad = isAd(), me = S.user.id, dev = r === 'Devotee';
   if (!S.sessions.length) { $('v').innerHTML = '<div class="card">' + (ad ? 'No sessions yet.' : 'No open sessions right now. Please check again later.') + '</div>'; return; }
@@ -128,17 +149,19 @@ function vSessions() {
     <div class="mut">${who('Teacher', s.teacher, s.teacherName, s.ts, s.te)}<br>${who('Zoom Volunteer', s.volunteer, s.volunteerName, s.vs, s.ve)}<br>${who('Devotee', s.devotee, s.devoteeName, s.ds, s.de)}</div>
     ${s.ov ? `<div class="mut">Teacher and volunteer are both free ${rng(s.ov[0], s.ov[1])}</div>` : ''}
     ${s.zoom ? `<div>Zoom: <a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a></div>` : ''}
-    ${canYes ? `<label>Your start time</label><input id="cs_${s.id}" type="time" value="${lo}">
-      <label>Your end time</label><input id="ce_${s.id}" type="time" value="${hi}">
-      <div class="mut">Choose any time between ${rng(lo, hi)}. Minimum ${dev ? '15 minutes' : '1 hour'}. ${other}</div>
+    ${canYes ? `<label>Your start time</label>${tin('cs_' + s.id, lo, lo, hi)}
+      <label>Your end time</label>${tin('ce_' + s.id, hi, lo, hi)}
+      <div class="mut">Type any time between ${rng(lo, hi)}. Minimum ${dev ? '15 minutes' : '1 hour'}. ${other}</div>
       <button class="ok" onclick="conf('${s.id}')">I am available for this time</button>` : ''}
+    ${!ad && slot !== null && slot && slot !== me && s.status !== 'Open for Devotees' ? '<div class="mut"><i>View only: this slot is already booked.</i></div>' : ''}
+    ${(r === 'Teacher' || r === 'Zoom Volunteer') && slot && slot !== me ? '<div class="mut"><i>View only: this session already has someone for your role.</i></div>' : ''}
     ${canNo ? `<button class="bad" onclick="call('confirm',{id:'${s.id}',resp:'No'})">I cannot attend (withdraw)</button>` : ''}
     ${canSt ? `<label>Session status</label><select id="st_${s.id}">${S.statuses.map(x => `<option ${x == s.status ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <button onclick="call('status',{id:'${s.id}',status:$('st_${s.id}').value}).then(ok=>ok&&msg('Status updated'))">Update status</button>` : ''}
     ${ad ? `<details><summary>Edit this session</summary>
       <label>Date</label><input id="d_${s.id}" type="date" value="${esc(s.date)}">
-      <label>Available from (IST)</label><input id="ws_${s.id}" type="time" value="${esc(s.ws)}">
-      <label>Available until (IST)</label><input id="we_${s.id}" type="time" value="${esc(s.we)}">
+      <label>Available from (IST)</label>${tin('ws_' + s.id, s.ws)}
+      <label>Available until (IST)</label>${tin('we_' + s.id, s.we)}
       <label>Zoom link</label><input id="z_${s.id}" value="${esc(s.zoom)}" placeholder="https://zoom.us/j/...">
       <button onclick="edit('${s.id}')">Save</button><button class="ghost" onclick="wa('${s.id}')">Share on WhatsApp</button><br>
       ${[['Teacher', s.teacher], ['Volunteer', s.volunteer], ['Devotee', s.devotee]].filter(x => x[1]).map(x =>
@@ -148,13 +171,17 @@ function vSessions() {
   }).join('');
 }
 async function conf(id) {
-  const a = $('cs_' + id).value, b = $('ce_' + id).value;
-  if (!a || !b) return msg('Please choose the start and end time', 1);
+  const s = S.sessions.find(x => x.id == id), dev = S.user.role === 'Devotee';
+  const lo = dev && s.ov ? s.ov[0] : s.ws, hi = dev && s.ov ? s.ov[1] : s.we;
+  const a = pt($('cs_' + id).value, lo, hi), b = pt($('ce_' + id).value, lo, hi);
+  if (!a || !b) return msg('Please type the start and end time, for example 12:30 PM', 1);
   if (await call('confirm', { id, resp: 'Yes', start: a, end: b })) msg('Thank you. Your time is saved.');
 }
 async function edit(id) {
   const g = p => $(p + '_' + id).value;
-  if (await call('edit', { id, date: g('d'), ws: g('ws'), we: g('we'), zoom: g('z').trim() })) msg('Session saved');
+  const ws = pt(g('ws')), we = pt(g('we'));
+  if (!ws || !we) return msg('Please type both times with AM or PM, for example 6:00 PM', 1);
+  if (await call('edit', { id, date: g('d'), ws, we, zoom: g('z').trim() })) msg('Session saved');
 }
 function wa(id) {
   const s = S.sessions.find(x => x.id == id);
@@ -168,14 +195,14 @@ function vRequest() {
   <p class="mut">Set the time window. Teachers and Zoom Volunteers each choose their own start and end time inside it (minimum 1 hour). When both have chosen, it opens to devotees.</p>
   <label>Course</label><select id="rc">${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
   <label>Date</label><input id="rdt" type="date">
-  <label>Available from (IST)</label><input id="rws" type="time">
-  <label>Available until (IST)</label><input id="rwe" type="time">
+  <label>Available from (IST)</label>${tin('rws', '')}
+  <label>Available until (IST)</label>${tin('rwe', '')}
   <label>Zoom link (optional, can be added later)</label><input id="rz" placeholder="https://zoom.us/j/...">
   <button onclick="reqS()">Create session</button></div>`;
 }
 async function reqS() {
-  const x = { course: $('rc').value, date: $('rdt').value, ws: $('rws').value, we: $('rwe').value, zoom: $('rz').value.trim() };
-  if (!x.course || !x.date || !x.ws || !x.we) return msg('Please fill course, date and both times', 1);
+  const x = { course: $('rc').value, date: $('rdt').value, ws: pt($('rws').value), we: pt($('rwe').value), zoom: $('rz').value.trim() };
+  if (!x.course || !x.date || !x.ws || !x.we) return msg('Please fill course, date and both times (type them with AM or PM, for example 6:00 PM)', 1);
   if (await call('create', x)) { tab = 'sessions'; render(); msg('Session created'); }
 }
 
@@ -190,7 +217,11 @@ function vUsers() {
   <div class="mut">${esc(u.mobile)}</div>
   ${u.status === 'Pending' ? `<button class="ok" onclick="call('reviewUser',{userId:'${u.id}',approve:true})">Approve</button><button class="bad" onclick="call('reviewUser',{userId:'${u.id}',approve:false})">Reject</button>` : ''}
   ${sa || !['Admin', 'Super Admin'].includes(u.role) ? `<button class="ghost" onclick="rst('${u.id}')">Reset PIN</button>` : ''}
-  ${sa && u.id !== S.user.id ? `<button class="ghost" onclick="call('setUserStatus',{userId:'${u.id}'})">${u.status == 'Active' ? 'Deactivate' : 'Activate'}</button>` : ''}</div>`).join('')}`;
+  ${sa && u.id !== S.user.id ? `<button class="ghost" onclick="call('setUserStatus',{userId:'${u.id}'})">${u.status == 'Active' ? 'Deactivate' : 'Activate'}</button><button class="bad" onclick="delU('${u.id}')">Delete</button>` : ''}</div>`).join('')}`;
+}
+function delU(id) {
+  const u = S.users.find(x => x.id === id);
+  if (u && confirm('Delete ' + u.name + ' permanently? This cannot be undone.')) call('deleteUser', { userId: id }).then(ok => ok && msg('User deleted'));
 }
 async function addU() {
   if (await call('addUser', { name: $('un').value.trim(), newMobile: $('um').value.trim(), newPin: $('up').value.trim(), role: $('ur').value })) msg('User added');
