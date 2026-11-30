@@ -40,7 +40,7 @@ const API = 'https://script.google.com/macros/s/AKfycbz8V6ehBJkwTXLtDIBFlxBJJGVP
 
 const DUR = [15, 20, 30, 45, 60, 75, 90, 120];
 const ROLES = ['Teacher', 'Zoom Volunteer', 'Devotee'];
-let cred = null, S = null, tab = 'sessions';
+let cred = null, S = null, tab = 'sessions', regView = false, regMsg = '';
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -56,6 +56,16 @@ async function call(action, extra) {
     S = j; render(); return true;
   } catch (e) { msg(e.message || 'Network problem. Please try again.', 1); return false; }
 }
+async function doReg() {
+  const x = { action: 'register', name: $('rn').value.trim(), mobile: $('rm').value.trim(), role: $('rr').value, pin: $('rp').value.trim() };
+  if (x.pin !== $('rp2').value.trim()) return msg('The two PINs do not match', 1);
+  try {
+    const r = await fetch(API, { method: 'POST', body: JSON.stringify(x) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error);
+    regView = false; regMsg = j.message; render();
+  } catch (e) { msg(e.message || 'Network problem. Please try again.', 1); }
+}
 async function login() {
   cred = { mobile: $('m').value.trim(), pin: $('p').value.trim() };
   if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
@@ -70,16 +80,28 @@ const durOpts = sel => DUR.map(x => `<option value="${x}" ${x == sel ? 'selected
 function render() {
   const a = $('app');
   if (!S) {
-    a.innerHTML = `<main><div class="card"><h2>One on One Session</h2><p class="mut">Login with your mobile number and 4-digit PIN.</p>
+    if (regView) {
+      a.innerHTML = `<main><div class="card"><h2>Register</h2><p class="mut">For Teachers and Zoom Volunteers. Choose your own 4-digit PIN.</p>
+      <label for="rn">Your name</label><input id="rn" autocomplete="name">
+      <label for="rm">Mobile number</label><input id="rm" inputmode="numeric" maxlength="10">
+      <label for="rr">I am a</label><select id="rr"><option>Teacher</option><option>Zoom Volunteer</option></select>
+      <label for="rp">Choose a 4-digit PIN</label><input id="rp" type="password" inputmode="numeric" maxlength="4">
+      <label for="rp2">Type the PIN again</label><input id="rp2" type="password" inputmode="numeric" maxlength="4">
+      <button onclick="doReg()">Register</button><button class="ghost" onclick="regView=false;render()">Back to login</button></div></main>`;
+      return;
+    }
+    a.innerHTML = `<main>${regMsg ? `<div class="card"><b>${esc(regMsg)}</b></div>` : ''}<div class="card"><h2>One on One Session</h2><p class="mut">Login with your mobile number and 4-digit PIN.</p>
     <label for="m">Mobile number</label><input id="m" inputmode="numeric" maxlength="10" autocomplete="username">
     <label for="p">PIN</label><input id="p" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password">
-    <button onclick="login()">Login</button></div></main>`;
+    <button onclick="login()">Login</button></div>
+    <div class="card"><p class="mut">New Teacher or Zoom Volunteer?</p><button class="ghost" onclick="regView=true;regMsg='';render()">Register here</button></div></main>`;
     return;
   }
   const r = S.user.role, ad = isAd();
   const tabs = [['sessions', 'Sessions']];
   if (ad) tabs.push(['request', 'Create session']);
-  if (ad) tabs.push(['users', 'Users']);
+  const pn = ad ? S.users.filter(u => u.status === 'Pending').length : 0;
+  if (ad) tabs.push(['users', 'Users' + (pn ? ' (' + pn + ' pending)' : '')]);
   if (r === 'Super Admin') tabs.push(['courses', 'Courses']);
   if (!tabs.some(t => t[0] === tab)) tab = 'sessions';
   a.innerHTML = `<header><b>${esc(S.user.name)} (${esc(r)})</b><span>
@@ -164,8 +186,9 @@ function vUsers() {
   <label>PIN (4 digits)</label><input id="up" inputmode="numeric" maxlength="4">
   <label>Role</label><select id="ur">${roles.map(x => `<option>${x}</option>`).join('')}</select>
   <button onclick="addU()">Add user</button></div>
-  ${S.users.map(u => `<div class="card"><b>${esc(u.name)}</b> <span class="badge">${esc(u.role)}</span> <span class="badge">${esc(u.status)}</span>
+  ${S.users.slice().sort((a, b) => (b.status === 'Pending') - (a.status === 'Pending')).map(u => `<div class="card"><b>${esc(u.name)}</b> <span class="badge">${esc(u.role)}</span> <span class="badge">${esc(u.status)}</span>
   <div class="mut">${esc(u.mobile)}</div>
+  ${u.status === 'Pending' ? `<button class="ok" onclick="call('reviewUser',{userId:'${u.id}',approve:true})">Approve</button><button class="bad" onclick="call('reviewUser',{userId:'${u.id}',approve:false})">Reject</button>` : ''}
   ${sa || !['Admin', 'Super Admin'].includes(u.role) ? `<button class="ghost" onclick="rst('${u.id}')">Reset PIN</button>` : ''}
   ${sa && u.id !== S.user.id ? `<button class="ghost" onclick="call('setUserStatus',{userId:'${u.id}'})">${u.status == 'Active' ? 'Deactivate' : 'Activate'}</button>` : ''}</div>`).join('')}`;
 }
