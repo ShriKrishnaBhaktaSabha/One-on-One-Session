@@ -83,7 +83,7 @@ function render() {
     if (regView) {
       a.innerHTML = `<main><div class="card"><h2>Register</h2><p class="mut">For Teachers and Zoom Volunteers. Choose your own 4-digit PIN.</p>
       <label for="rn">Your name</label><input id="rn" autocomplete="name">
-      <label for="rm">Mobile number</label><input id="rm" inputmode="numeric" maxlength="10">
+      <label for="rm">Mobile number</label><input id="rm" inputmode="numeric" maxlength="15">
       <label for="rr">I am a</label><select id="rr"><option>Teacher</option><option>Zoom Volunteer</option></select>
       <label for="rp">Choose a 4-digit PIN</label><input id="rp" type="password" inputmode="numeric" maxlength="4">
       <label for="rp2">Type the PIN again</label><input id="rp2" type="password" inputmode="numeric" maxlength="4">
@@ -91,7 +91,7 @@ function render() {
       return;
     }
     a.innerHTML = `<main>${regMsg ? `<div class="card"><b>${esc(regMsg)}</b></div>` : ''}<div class="card"><h2>One on One Session</h2><p class="mut">Login with your mobile number and 4-digit PIN.</p>
-    <label for="m">Mobile number</label><input id="m" inputmode="numeric" maxlength="10" autocomplete="username">
+    <label for="m">Mobile number</label><input id="m" inputmode="numeric" maxlength="15" autocomplete="username">
     <label for="p">PIN</label><input id="p" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password">
     <button onclick="login()">Login</button></div>
     <div class="card"><p class="mut">New Teacher or Zoom Volunteer?</p><button class="ghost" onclick="regView=true;regMsg='';render()">Register here</button></div></main>`;
@@ -182,7 +182,7 @@ async function reqS() {
 function vUsers() {
   const sa = S.user.role === 'Super Admin', roles = sa ? ['Super Admin', 'Admin'].concat(ROLES) : ROLES;
   $('v').innerHTML = `<div class="card"><h3>Add a user</h3>
-  <label>Name</label><input id="un"><label>Mobile number (10 digits)</label><input id="um" inputmode="numeric" maxlength="10">
+  <label>Name</label><input id="un"><label>Mobile number (digits only)</label><input id="um" inputmode="numeric" maxlength="15">
   <label>PIN (4 digits)</label><input id="up" inputmode="numeric" maxlength="4">
   <label>Role</label><select id="ur">${roles.map(x => `<option>${x}</option>`).join('')}</select>
   <button onclick="addU()">Add user</button></div>
