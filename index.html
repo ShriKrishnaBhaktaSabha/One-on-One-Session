@@ -120,6 +120,8 @@ function render() {
 
 const t12 = t => { if (!t) return ''; const p = String(t).split(':'), h = +p[0]; return ((h % 12) || 12) + ':' + p[1] + ' ' + (h < 12 ? 'AM' : 'PM'); };
 const rng = (a, b) => t12(a) + ' to ' + t12(b);
+const SL = { 'Awaiting Confirmation': 'Waiting for Zoom Volunteer', 'Open for Devotees': 'Waiting for Devotee' };
+const sl = x => SL[x] || x;
 // Typed time boxes: accepts 12:30, 12.30, 1230, 12:30 pm, 6 pm, 18:30 ... returns 'HH:MM' or null
 const tmn = x => { const p = String(x).split(':'); return +p[0] * 60 + +p[1]; };
 const f24 = (h, m) => String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
@@ -155,7 +157,7 @@ function vSessions() {
     const lo = dev && s.ov ? s.ov[0] : w.ws, hi = dev && s.ov ? s.ov[1] : w.we;
     const pre = dev && s.ov ? s.ov : [s.ts, s.te];
     const mine = [s.teacher, s.volunteer, s.devotee].includes(me);
-    return `<div class="card" style="border-left:6px solid var(--gold)"><b>${esc(s.teacherName)}</b> <span class="badge">${esc(s.status)}</span>
+    return `<div class="card" style="border-left:6px solid var(--gold)"><b>${esc(s.teacherName)}</b> <span class="badge">${esc(sl(s.status))}</span>
     <div class="mut">${who('Teacher', s.teacher, s.teacherName, s.ts, s.te)}<br>${who('Zoom Volunteer', s.volunteer, s.volunteerName, s.vs, s.ve)}<br>${who('Devotee', s.devotee, s.devoteeName, s.ds, s.de)}</div>
     ${s.ov ? `<div class="mut">Teacher and volunteer are both free ${rng(s.ov[0], s.ov[1])}</div>` : ''}
     ${s.zoom ? `<div>Zoom: <a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a></div>` : ''}
@@ -165,7 +167,7 @@ function vSessions() {
       <button class="ok" onclick="conf('${s.id}')">I am available for this time</button>` : ''}
     ${canNo ? `<button class="bad" onclick="call('confirm',{id:'${s.id}',resp:'No'})">${r === 'Teacher' ? 'Cancel my booking' : 'I cannot attend (withdraw)'}</button>` : ''}
     ${!ad && !canYes && !canNo && !mine ? '<div class="mut"><i>View only</i></div>' : ''}
-    ${canSt ? `<label>Session status</label><select id="st_${s.id}">${S.statuses.map(x => `<option ${x == s.status ? 'selected' : ''}>${x}</option>`).join('')}</select>
+    ${canSt ? `<label>Session status</label><select id="st_${s.id}">${S.statuses.map(x => `<option value="${x}" ${x == s.status ? 'selected' : ''}>${sl(x)}</option>`).join('')}</select>
       <button onclick="call('status',{id:'${s.id}',status:$('st_${s.id}').value}).then(ok=>ok&&msg('Status updated'))">Update status</button>` : ''}
     ${ad ? `<details><summary>Admin options</summary>
       <label>Zoom link for this booking</label><input id="bz_${s.id}" value="${esc(s.ownZoom)}" placeholder="https://zoom.us/j/...">
