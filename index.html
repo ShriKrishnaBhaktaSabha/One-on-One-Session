@@ -73,6 +73,13 @@ async function doReg() {
     regView = false; regMsg = j.message; render();
   } catch (e) { msg(e.message || 'Network problem. Please try again.', 1); }
 }
+async function loginRoll() {
+  const roll = $('rl').value.trim();
+  if (!roll) return msg('Please type your roll number', 1);
+  cred = { roll };
+  if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
+  else cred = null;
+}
 async function login() {
   cred = { mobile: $('m').value.trim(), pin: $('p').value.trim() };
   if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
@@ -97,7 +104,8 @@ function render() {
       <button onclick="doReg()">Register</button><button class="ghost" onclick="regView=false;render()">Back to login</button></div></main>`;
       return;
     }
-    a.innerHTML = `<main>${regMsg ? `<div class="card"><b>${esc(regMsg)}</b></div>` : ''}<div class="card"><h2>One on One Session</h2><p class="mut">Login with your mobile number and 4-digit PIN.</p>
+    a.innerHTML = `<main>${regMsg ? `<div class="card"><b>${esc(regMsg)}</b></div>` : ''}<div class="card"><h2>One on One Session</h2><h3 style="margin-top:8px">Devotee login</h3><label for="rl">Your roll number</label><input id="rl" placeholder="for example SN0176" autocapitalize="characters" autocomplete="off"><button onclick="loginRoll()">Login</button></div>
+    <div class="card"><h3>Teacher, Zoom Volunteer or Admin login</h3><p class="mut">Login with your mobile number and 4-digit PIN.</p>
     <label for="m">Mobile number</label><input id="m" inputmode="numeric" maxlength="15" autocomplete="username">
     <label for="p">PIN</label><input id="p" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password">
     <button onclick="login()">Login</button></div>
@@ -113,7 +121,7 @@ function render() {
   if (r === 'Super Admin') tabs.push(['courses', 'Courses']);
   if (!tabs.some(t => t[0] === tab)) tab = 'sessions';
   a.innerHTML = `<header><b>${esc(S.user.name)} (${esc(r)})</b><span>
-    <button class="ghost" onclick="call('data')">Refresh</button><button class="ghost" onclick="chPin()">Change PIN</button><button class="ghost" onclick="logout()">Logout</button></span></header>
+    <button class="ghost" onclick="call('data')">Refresh</button>${r === 'Devotee' ? '' : '<button class="ghost" onclick="chPin()">Change PIN</button>'}<button class="ghost" onclick="logout()">Logout</button></span></header>
     <main><nav>${tabs.map(t => `<button class="${tab == t[0] ? '' : 'ghost'}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('')}</nav><div id="v"></div></main>`;
   ({ sessions: vSessions, mine: vMine, request: vRequest, users: vUsers, courses: vCourses })[tab]();
 }
@@ -300,14 +308,14 @@ function vMine() {
 function vUsers() {
   const sa = S.user.role === 'Super Admin', roles = sa ? ['Super Admin', 'Admin'].concat(ROLES) : ROLES;
   $('v').innerHTML = `<div class="card"><h3>Add a user</h3>
-  <label>Name</label><input id="un"><label>Mobile number (digits only)</label><input id="um" inputmode="numeric" maxlength="15">
-  <label>PIN (4 digits)</label><input id="up" inputmode="numeric" maxlength="4">
+  <label>Name</label><input id="un"><label>Mobile number (for a Devotee, type the roll number)</label><input id="um" maxlength="15">
+  <label>PIN (4 digits, not needed for Devotees)</label><input id="up" inputmode="numeric" maxlength="4">
   <label>Role</label><select id="ur">${roles.map(x => `<option>${x}</option>`).join('')}</select>
   <button onclick="addU()">Add user</button></div>
   ${S.users.slice().sort((a, b) => (b.status === 'Pending') - (a.status === 'Pending')).map(u => `<div class="card"><b>${esc(u.name)}</b> <span class="badge">${esc(u.role)}</span> <span class="badge">${esc(u.status)}</span>
   <div class="mut">${esc(u.mobile)}</div>
   ${u.status === 'Pending' ? `<button class="ok" onclick="call('reviewUser',{userId:'${u.id}',approve:true})">Approve</button><button class="bad" onclick="call('reviewUser',{userId:'${u.id}',approve:false})">Reject</button>` : ''}
-  ${sa || !['Admin', 'Super Admin'].includes(u.role) ? `<button class="ghost" onclick="rst('${u.id}')">Reset PIN</button>` : ''}
+  ${(sa || !['Admin', 'Super Admin'].includes(u.role)) && u.role !== 'Devotee' ? `<button class="ghost" onclick="rst('${u.id}')">Reset PIN</button>` : ''}
   ${sa && u.id !== S.user.id ? `<button class="ghost" onclick="call('setUserStatus',{userId:'${u.id}'})">${u.status == 'Active' ? 'Deactivate' : 'Activate'}</button><button class="bad" onclick="delU('${u.id}')">Delete</button>` : ''}</div>`).join('')}`;
 }
 function delU(id) {
