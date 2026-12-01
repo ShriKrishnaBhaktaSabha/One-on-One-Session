@@ -183,7 +183,6 @@ function vSessions() {
     ${r === 'Teacher' && w.status === 'Open' ? `<div style="border-top:1px solid var(--line);margin-top:10px"><b>Book your time in this session</b>
       <label>Your start time</label>${tin('bs_' + w.id, '', w.ws, w.we)}
       <label>Your end time</label>${tin('be_' + w.id, '', w.ws, w.we)}
-      <div class="mut">Type any time between ${rng(w.ws, w.we)}. Minimum 1 hour. Other teachers can book their own time in the same session.</div>
       <button class="ok" onclick="book('${w.id}')">I am available for this time</button></div>` : ''}
     ${ad ? `<details><summary>Edit this session</summary>
       <label>Date</label><input id="d_${w.id}" type="date" value="${esc(w.date)}">
