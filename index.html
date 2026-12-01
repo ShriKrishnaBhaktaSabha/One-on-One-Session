@@ -114,7 +114,7 @@ function render() {
   }
   const r = S.user.role, ad = isAd();
   const tabs = [['sessions', 'Sessions']];
-  if (['Teacher', 'Zoom Volunteer', 'Devotee'].includes(r)) tabs.push(['mine', 'My slots']);
+  if (['Teacher', 'Zoom Volunteer'].includes(r)) tabs.push(['mine', 'My slots']);
   if (ad) tabs.push(['request', 'Create session']);
   const pn = ad ? S.users.filter(u => u.status === 'Pending').length : 0;
   if (ad) tabs.push(['users', 'Users' + (pn ? ' (' + pn + ' pending)' : '')]);
@@ -154,6 +154,7 @@ const tin = (id, val, lo, hi) => `<input id="${id}" type="text" autocomplete="of
 function findS(id) { for (const w of S.windows) { const s = w.sessions.find(x => x.id == id); if (s) return [s, w]; } return []; }
 function vSessions() {
   const r = S.user.role, ad = isAd(), me = S.user.id, dev = r === 'Devotee';
+  if (dev) return vMineD();
   if (!S.windows.length) { $('v').innerHTML = '<div class="card">' + (ad ? 'No sessions yet. Use "Create session".' : 'No open sessions right now. Please check again later.') + '</div>'; return; }
   const who = (label, id, n, a, b) => `${label}: ${id ? esc(n) + ' (' + rng(a, b) + ')' : 'Not yet taken'}`;
   const bk = (s, w) => {
@@ -180,7 +181,8 @@ function vSessions() {
     ${ad ? `<details><summary>Admin options</summary>
       <label>Zoom link for this booking</label><input id="bz_${s.id}" value="${esc(s.ownZoom)}" placeholder="https://zoom.us/j/...">
       <button onclick="call('setZoom',{id:'${s.id}',zoom:$('bz_${s.id}').value.trim()}).then(ok=>ok&&msg('Zoom link saved'))">Save link</button>
-      <button class="ghost" onclick="waB('${s.id}')">Share on WhatsApp</button><br>
+      <button class="ghost" onclick="waB('${s.id}')">Share on WhatsApp</button>
+      ${s.ov ? `<label>Change devotee</label><select id="sd_${s.id}"><option value="">-- Select devotee --</option>${S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && (!u.course || u.course === w.course)).map(u => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.mobile)})</option>`).join('')}</select><button onclick="setDev('${s.id}')">Assign devotee</button>` : ''}<br>
       ${[['Teacher', s.teacher, 'Cancel this booking'], ['Volunteer', s.volunteer, 'Remove volunteer'], ['Devotee', s.devotee, 'Remove devotee']].filter(x => x[1]).map(x =>
         `<button class="ghost" onclick="if(confirm('${x[2]}?'))call('clearSlot',{id:'${s.id}',slot:'${x[0]}'})">${x[2]}</button>`).join('')}
       </details>` : ''}
@@ -286,9 +288,26 @@ function vMineV() {
       hs.map(x => `<tr><td>${dtf(x.w.date)}</td><td>${t12(x.a)}</td><td>${t12(x.b)}</td><td>${esc(x.s.teacherName)}</td></tr>`).join(''))
       : '<p class="mut">No session has been matched to you yet.</p>') : ''}</div>`;
 }
+function setDev(id) {
+  const v = $('sd_' + id).value;
+  if (!v) return msg('Please select a devotee', 1);
+  call('setDevotee', { id, userId: v }).then(ok => ok && msg('Devotee assigned'));
+}
+function devNo(id) { if (confirm('Mark this session as Not Available?')) call('confirm', { id, resp: 'No' }).then(ok => ok && msg('Noted. This session is marked Not Available.')); }
+function vMineD() {
+  const me = S.user.id, list = [];
+  S.windows.forEach(w => w.sessions.forEach(s => { if (s.devotee === me && s.status !== 'Cancelled') list.push({ w, s }); }));
+  list.sort((x, y) => (x.w.date + x.s.ds).localeCompare(y.w.date + y.s.ds));
+  const hasZ = list.some(x => x.s.zoom);
+  $('v').innerHTML = `<div class="card"><h3>My sessions</h3>` + (list.length ? `<p class="mut">You are considered available. Press Not Available only if you cannot attend.</p><div style="overflow-x:auto"><table class="tb"><tr><th>Date</th><th>Start Time</th><th>End Time</th>${hasZ ? '<th>Zoom</th>' : ''}<th></th></tr>
+    ${list.map(x => `<tr><td>${dtf(x.w.date)}</td><td>${t12(x.s.ds)}</td><td>${t12(x.s.de)}</td>${hasZ ? `<td>${x.s.zoom ? `<a href="${esc(x.s.zoom)}" target="_blank" rel="noopener">Open</a>` : ''}</td>` : ''}
+    <td>${x.s.status === 'Confirmed' ? `<button class="bad" style="margin:0;padding:8px 14px" onclick="devNo('${x.s.id}')">Not Available</button>` : ''}</td></tr>`).join('')}</table></div>`
+    : '<p class="mut">No session is assigned to you right now.</p>') + '</div>';
+}
 function vMine() {
   const me = S.user.id, r = S.user.role;
   if (r === 'Zoom Volunteer') return vMineV();
+  if (r === 'Devotee') return vMineD();
   const col = r === 'Teacher' ? ['teacher', 'ts', 'te'] : r === 'Zoom Volunteer' ? ['volunteer', 'vs', 've'] : ['devotee', 'ds', 'de'];
   const list = [];
   S.windows.forEach(w => w.sessions.forEach(s => { if (s[col[0]] === me && s.status !== 'Cancelled') list.push({ s, w, a: s[col[1]], b: s[col[2]] }); }));
@@ -311,9 +330,10 @@ function vUsers() {
   <label>Name</label><input id="un"><label>Mobile number (for a Devotee, type the roll number)</label><input id="um" maxlength="15">
   <label>PIN (4 digits, not needed for Devotees)</label><input id="up" inputmode="numeric" maxlength="4">
   <label>Role</label><select id="ur">${roles.map(x => `<option>${x}</option>`).join('')}</select>
+  <label>Course (only for Devotees)</label><select id="uc"><option value="">All courses</option>${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
   <button onclick="addU()">Add user</button></div>
   ${S.users.slice().sort((a, b) => (b.status === 'Pending') - (a.status === 'Pending')).map(u => `<div class="card"><b>${esc(u.name)}</b> <span class="badge">${esc(u.role)}</span> <span class="badge">${esc(u.status)}</span>
-  <div class="mut">${esc(u.mobile)}</div>
+  <div class="mut">${esc(u.mobile)}${u.course ? ' &middot; ' + esc(u.course) : ''}</div>
   ${u.status === 'Pending' ? `<button class="ok" onclick="call('reviewUser',{userId:'${u.id}',approve:true})">Approve</button><button class="bad" onclick="call('reviewUser',{userId:'${u.id}',approve:false})">Reject</button>` : ''}
   ${(sa || !['Admin', 'Super Admin'].includes(u.role)) && u.role !== 'Devotee' ? `<button class="ghost" onclick="rst('${u.id}')">Reset PIN</button>` : ''}
   ${sa && u.id !== S.user.id ? `<button class="ghost" onclick="call('setUserStatus',{userId:'${u.id}'})">${u.status == 'Active' ? 'Deactivate' : 'Activate'}</button><button class="bad" onclick="delU('${u.id}')">Delete</button>` : ''}</div>`).join('')}`;
@@ -323,7 +343,7 @@ function delU(id) {
   if (u && confirm('Delete ' + u.name + ' permanently? This cannot be undone.')) call('deleteUser', { userId: id }).then(ok => ok && msg('User deleted'));
 }
 async function addU() {
-  if (await call('addUser', { name: $('un').value.trim(), newMobile: $('um').value.trim(), newPin: $('up').value.trim(), role: $('ur').value })) msg('User added');
+  if (await call('addUser', { name: $('un').value.trim(), newMobile: $('um').value.trim(), newPin: $('up').value.trim(), role: $('ur').value, course: $('uc').value })) msg('User added');
 }
 async function rst(userId) {
   const p = prompt('Enter the new 4-digit PIN'); if (p && await call('resetPin', { userId, newPin: p.trim() })) msg('PIN changed');
