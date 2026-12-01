@@ -304,7 +304,8 @@ function vUsers() {
   <div class="mut">${esc(u.mobile)}${u.course ? ' &middot; ' + esc(u.course) : ''}</div>
   ${u.status === 'Pending' ? `<button class="ok" onclick="call('reviewUser',{userId:'${u.id}',approve:true})">Approve</button><button class="bad" onclick="call('reviewUser',{userId:'${u.id}',approve:false})">Reject</button>` : ''}
   ${(sa || !['Admin', 'Super Admin'].includes(u.role)) && u.role !== 'Devotee' ? `<button class="ghost" onclick="rst('${u.id}')">Reset PIN</button>` : ''}
-  ${sa && u.id !== S.user.id ? `<button class="ghost" onclick="call('setUserStatus',{userId:'${u.id}'})">${u.status == 'Active' ? 'Deactivate' : 'Activate'}</button><button class="bad" onclick="delU('${u.id}')">Delete</button>` : ''}</div>`).join('')}`;
+  ${sa && u.id !== S.user.id ? `<button class="ghost" onclick="call('setUserStatus',{userId:'${u.id}'})">${u.status == 'Active' ? 'Deactivate' : 'Activate'}</button>` : ''}
+  ${(sa || !['Admin', 'Super Admin'].includes(u.role)) && u.id !== S.user.id ? `<button class="bad" onclick="delU('${u.id}')">Delete</button>` : ''}</div>`).join('')}`;
 }
 function delU(id) {
   const u = S.users.find(x => x.id === id);
