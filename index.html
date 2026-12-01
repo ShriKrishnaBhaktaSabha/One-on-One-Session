@@ -154,7 +154,7 @@ const lessonLabel = (c, n) => !n ? '' : (/narayaneeyam/i.test(c) ? 'Dashakam ' :
 const ttl = s => s.course + (s.lesson ? ' - ' + lessonLabel(s.course, s.lesson) : '');
 const SLL = { 'Scheduled': 'Waiting', 'Now': 'Now', 'Done': 'Done', 'Missed': 'Missed the slot', 'Not Available': 'Not available' };
 const stl = s => s.status === 'Awaiting Confirmation' ? (!s.teacher && !s.volunteer ? 'Waiting for Teacher and Volunteer' : !s.teacher ? 'Waiting for Teacher' : 'Waiting for Volunteer') : s.status;
-const byDate = (x, y) => (x.date + x.start).localeCompare(y.date + y.start);
+const byDate = (x, y) => (String(x.date) + String(x.start)).localeCompare(String(y.date) + String(y.start));
 const link = s => s.zoom ? `<div style="margin-top:6px">Zoom: <a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a></div>` : '';
 const sbtn = (id, st, label, cls) => `<button class="${cls}" style="margin:6px 8px 0 0;padding:8px 14px" onclick="setSlot('${id}','${st}')">${label}</button>`;
 
