@@ -53,6 +53,7 @@ async function call(action, extra) {
     const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action }, cred, extra || {})) });
     const j = await r.json();
     if (!j.ok) throw new Error(j.error);
+    if (!j.windows) throw new Error('The Google script is an older version. Please deploy the new Code.gs as a New version, then refresh this page.');
     S = j; render(); return true;
   } catch (e) { msg(e.message || 'Network problem. Please try again.', 1); return false; }
 }
