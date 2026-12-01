@@ -155,7 +155,6 @@ function vSessions() {
     const lo = dev && s.ov ? s.ov[0] : w.ws, hi = dev && s.ov ? s.ov[1] : w.we;
     const pre = dev && s.ov ? s.ov : [s.ts, s.te];
     const mine = [s.teacher, s.volunteer, s.devotee].includes(me);
-    if (r === 'Teacher') return `<div class="card" style="border-left:6px solid var(--gold)"><b>${s.teacher === me ? 'My slot' : 'Already booked'}:</b> ${rng(s.ts, s.te)}${canNo ? `<br><button class="bad" onclick="call('confirm',{id:'${s.id}',resp:'No'})">Cancel my booking</button>` : ''}</div>`;
     return `<div class="card" style="border-left:6px solid var(--gold)"><b>${esc(s.teacherName)}</b> <span class="badge">${esc(s.status)}</span>
     <div class="mut">${who('Teacher', s.teacher, s.teacherName, s.ts, s.te)}<br>${who('Zoom Volunteer', s.volunteer, s.volunteerName, s.vs, s.ve)}<br>${who('Devotee', s.devotee, s.devoteeName, s.ds, s.de)}</div>
     ${s.ov ? `<div class="mut">Teacher and volunteer are both free ${rng(s.ov[0], s.ov[1])}</div>` : ''}
@@ -178,7 +177,7 @@ function vSessions() {
     </div>`;
   };
   $('v').innerHTML = S.windows.map(w => {
-    const list = w.sessions.filter(s => ad || s.status !== 'Cancelled');
+    const list = r === 'Teacher' ? [] : w.sessions.filter(s => ad || s.status !== 'Cancelled');
     return `<div class="card"><h3>${esc(w.course)}</h3><span class="badge">${w.status == 'Open' ? 'Open for teachers' : 'Closed for new bookings'}</span>
     <div>${esc(w.date)}, between ${rng(w.ws, w.we)} IST</div>
     ${r === 'Teacher' && w.status === 'Open' ? `<div style="border-top:1px solid var(--line);margin-top:10px"><b>Book your time in this session</b>
@@ -195,7 +194,7 @@ function vSessions() {
       <button class="ghost" onclick="call('toggleWindow',{windowId:'${w.id}'})">${w.status == 'Open' ? 'Close for new bookings' : 'Reopen'}</button>
       <button class="ghost" onclick="waW('${w.id}')">Share on WhatsApp</button>
       <button class="bad" onclick="delW('${w.id}')">Delete</button></details>` : ''}
-    ${list.length ? list.map(s => bk(s, w)).join('') : `<div class="mut" style="margin-top:8px">${dev ? '' : 'No teacher has booked a time yet.'}</div>`}
+    ${list.length ? list.map(s => bk(s, w)).join('') : `<div class="mut" style="margin-top:8px">${dev || r === 'Teacher' ? '' : 'No teacher has booked a time yet.'}</div>`}
     </div>`;
   }).join('');
 }
@@ -254,11 +253,15 @@ function vMine() {
   S.windows.forEach(w => w.sessions.forEach(s => { if (s[col[0]] === me && s.status !== 'Cancelled') list.push({ s, w, a: s[col[1]], b: s[col[2]] }); }));
   const rc = list.filter(x => x.w.course === mineCourse).sort((x, y) => (x.w.date + x.a).localeCompare(y.w.date + y.a));
   const hasZ = rc.some(x => x.s.zoom);
+  const canC = x => r === 'Devotee' ? x.s.status === 'Confirmed' : ['Awaiting Confirmation', 'Open for Devotees'].includes(x.s.status);
+  const act = x => canC(x)
+    ? `<button class="bad" style="margin:0;padding:8px 14px" onclick="if(confirm('Cancel this slot?'))call('confirm',{id:'${x.s.id}',resp:'No'})">Cancel</button>`
+    : (['Completed', 'No Show'].includes(x.s.status) ? '' : '<span class="mut">Contact Admin to change</span>');
   const dt = d => { const p = String(d).split('-'); return new Date(+p[0], p[1] - 1, +p[2]).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
   $('v').innerHTML = `<div class="card"><h3>My slots</h3><label for="mc">Course</label>
     <select id="mc" onchange="mineCourse=this.value;vMine()"><option value="">-- Select course --</option>${S.courses.filter(c => c.active).map(c => `<option ${c.name === mineCourse ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-    ${mineCourse ? (rc.length ? `<div style="overflow-x:auto"><table class="tb"><tr><th>Date</th><th>Start Time</th><th>End Time</th>${hasZ ? '<th>Zoom</th>' : ''}</tr>
-      ${rc.map(x => `<tr><td>${dt(x.w.date)}</td><td>${t12(x.a)}</td><td>${t12(x.b)}</td>${hasZ ? `<td>${x.s.zoom ? `<a href="${esc(x.s.zoom)}" target="_blank" rel="noopener">Open</a>` : ''}</td>` : ''}</tr>`).join('')}</table></div>`
+    ${mineCourse ? (rc.length ? `<div style="overflow-x:auto"><table class="tb"><tr><th>Date</th><th>Start Time</th><th>End Time</th>${hasZ ? '<th>Zoom</th>' : ''}<th>Action</th></tr>
+      ${rc.map(x => `<tr><td>${dt(x.w.date)}</td><td>${t12(x.a)}</td><td>${t12(x.b)}</td>${hasZ ? `<td>${x.s.zoom ? `<a href="${esc(x.s.zoom)}" target="_blank" rel="noopener">Open</a>` : ''}</td>` : ''}<td>${act(x)}</td></tr>`).join('')}</table></div>`
       : '<p class="mut">You have not confirmed any slot for this course.</p>') : ''}</div>`;
 }
 function vUsers() {
