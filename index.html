@@ -238,7 +238,7 @@ function vMineT() {
     ${mineCourse && rc.length ? `<div class="card"><h3>Mistakes and remarks</h3>${rc.map(x => marksPanel(x.s, x.c)).join('')}</div>` : ''}`;
 }
 function marksPanel(s, c) {
-  const sl = (s.tslots || []).filter(z => tmn(z.start) >= tmn(c.start) && tmn(z.end) <= tmn(c.end));
+  const sl = (s.tslots || []).filter(z => tmn(z.pstart) >= tmn(c.start) && tmn(z.pend) <= tmn(c.end));
   const title = `${esc(lessonLabel(s.course, s.lesson))} &middot; ${dtf(s.date)} &middot; ${t12(c.start)} to ${t12(c.end)}`;
   let body;
   if (!sl.length) body = '<p class="mut">No devotees in this time.</p>';
@@ -251,7 +251,7 @@ function marksPanel(s, c) {
 }
 function saveMarks(sid, cid) {
   const s = S.sessions.find(x => x.id == sid), c = s.mine.find(x => x.id == cid);
-  const items = (s.tslots || []).filter(z => tmn(z.start) >= tmn(c.start) && tmn(z.end) <= tmn(c.end) && $('mk_' + z.id))
+  const items = (s.tslots || []).filter(z => tmn(z.pstart) >= tmn(c.start) && tmn(z.pend) <= tmn(c.end) && $('mk_' + z.id))
     .map(z => ({ slotId: z.id, mistakes: $('mk_' + z.id).value.trim(), remark: $('rm_' + z.id).value.trim() })).filter(i => i.mistakes !== '');
   if (!items.length) return msg('Please type the number of mistakes for at least one devotee', 1);
   call('markMany', { items });
@@ -272,7 +272,7 @@ function slotRow(l) {
     : l.status === 'Now' ? sbtn(l.id, 'Done', 'Done', 'ok') + sbtn(l.id, 'Missed', 'Missed', 'bad')
     : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '';
   const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
-  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}</td><td>${SLL[l.status] || l.status}${note}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
+  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}</td><td>${SLL[l.status] || l.status}${note}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
 }
 const slotTable = list => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isAd() ? '<th>Mistakes</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(slotRow).join('')}</table></div>`;
 function cons(s) {
@@ -363,7 +363,7 @@ function vDevotee() {
     const mst = future && m.status === 'Now' ? 'Scheduled' : m.status;
     const turn = future ? 'Not started yet' : done ? 'This session is completed' : s.now ? `<b>${esc(s.now)}</b>` : (s.status === 'In Progress' ? 'Waiting for the next devotee' : 'Not started yet');
     const mine = mst === 'Scheduled' ? (!m.ready ? 'Waiting for confirmation' : future ? 'Upcoming session' : 'Waiting for your turn') : mst === 'Now' ? '<b>Your turn now. Please join.</b>' : mst === 'Done' ? 'Your slot is done' : mst === 'Missed' ? 'You missed your slot' : 'You marked Not Available';
-    const when = m.ready || mst !== 'Scheduled' ? `<b style="font-size:20px">${rng(m.start, m.end)}</b>` : 'Will be shown once a teacher and a volunteer confirm';
+    const when = m.ready || mst !== 'Scheduled' ? `<b style="font-size:20px">${rng(m.start, m.end)}</b>${m.pstart && m.pstart !== m.start && mst === 'Scheduled' ? `<br><span class="mut">Revised. Earlier time was ${t12(m.pstart)}</span>` : ''}` : 'Will be shown once a teacher and a volunteer confirm';
     const dayTag = future ? ' (upcoming)' : s.date === today ? ' (today)' : '';
     return `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(future && s.status === 'In Progress' ? 'Confirmed' : s.status)}</span>
       ${kv([['Date', dtf(s.date) + dayTag], ['Session time', rng(s.start, s.end)], ['Your approximate time', when], ['Now participating', turn], ['Your status', mine],
