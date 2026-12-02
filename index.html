@@ -31,6 +31,8 @@ nav button{margin:4px 0}
 #popbox.bad{border-top-color:var(--bad)}
 #poptxt{font-size:20px;margin:0 0 6px}
 .tb{width:100%;border-collapse:collapse;margin-top:12px}.tb th,.tb td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}.tb th{color:var(--mut);font-size:16px}
+.kv{border-collapse:collapse;margin:6px 0}.kv th{text-align:left;color:var(--mut);font-weight:600;padding:5px 16px 5px 0;white-space:nowrap;vertical-align:top}.kv td{padding:5px 0}
+.tb.sm th,.tb.sm td{padding:8px 8px 8px 0;font-size:16px}
 details{margin-top:10px}summary{cursor:pointer;font-weight:600;color:var(--pri)}
 a{color:var(--pri);font-weight:600}
 </style>
@@ -156,12 +158,28 @@ const SLL = { 'Scheduled': 'Waiting', 'Now': 'Now', 'Done': 'Done', 'Missed': 'M
 const stl = s => s.status === 'Awaiting Confirmation' ? (!s.tc && !s.vc ? 'Waiting for Teacher and Volunteer' : !s.tc ? 'Waiting for Teacher' : !s.vc ? 'Waiting for Volunteer' : 'Waiting for matching times') : s.status;
 const byDate = (x, y) => (String(x.date) + String(x.start)).localeCompare(String(y.date) + String(y.start));
 const link = s => s.zoom ? `<div style="margin-top:6px">Zoom: <a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a></div>` : '';
-const sbtn = (id, st, label, cls) => `<button class="${cls}" style="margin:6px 8px 0 0;padding:8px 14px" onclick="setSlot('${id}','${st}')">${label}</button>`;
+const yt = s => s.youtube ? `<a href="${esc(s.youtube)}" target="_blank" rel="noopener">Watch live on YouTube</a>` : '';
+const sbtn = (id, st, label, cls) => `<button class="${cls}" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="setSlot('${id}','${st}')">${label}</button>`;
 
 function vSessions() {
   if (S.user.role === 'Devotee') return vDevotee();
   if (isAd()) return vAdmin();
   return vOpen();
+}
+
+// ---------- small building blocks ----------
+const kv = rows => `<table class="kv">${rows.filter(r => r[1] !== null && r[1] !== '').map(r => `<tr><th>${r[0]}</th><td>${r[1]}</td></tr>`).join('')}</table>`;
+const timesTable = (l, cancel) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>From</th><th>To</th>${cancel ? '<th>Action</th>' : ''}</tr>${l.map(c => `<tr><td>${t12(c.start)}</td><td>${t12(c.end)}</td>${cancel ? `<td><button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Cancel</button></td>` : ''}</tr>`).join('')}</table></div>`;
+function rollRanges(list) {
+  const a = list.slice().sort((x, y) => x.order - y.order), out = [];
+  let i = 0;
+  while (i < a.length) { let j = i; while (j + 1 < a.length && a[j + 1].order === a[j].order + 1) j++; out.push(i === j ? a[i].roll : a[i].roll + ' - ' + a[j].roll); i = j + 1; }
+  return out.join(', ');
+}
+function progress(s) {
+  const sl = s.slots || [], by = st => sl.filter(x => x.status === st);
+  const r = [['Now', by('Now')], ['Done', by('Done')], ['Missed the slot', by('Missed')], ['Not available', by('Not Available')], ['Waiting', by('Scheduled')]].filter(x => x[1].length);
+  return r.length ? `<b>Progress</b><div style="overflow-x:auto"><table class="tb sm"><tr><th>Status</th><th>Roll numbers</th></tr>${r.map(x => `<tr><td>${x[0]}</td><td>${rollRanges(x[1])}</td></tr>`).join('')}</table></div>` : '';
 }
 
 // ---------- Teacher and Zoom Volunteer: confirm the time they are available ----------
@@ -174,34 +192,32 @@ function freeGaps(s) {
   if (en - cur >= s.per) gaps.push([cur, en]);
   return gaps;
 }
+// suggested time: first free part of the session, or one extra hour after the last confirmed time
+function defGap(s) {
+  const g = freeGaps(s)[0];
+  if (g) return g;
+  const from = Math.max(tmn(s.end), ...(s.taken || []).concat(s.mine || []).map(c => tmn(c.end)));
+  return from < 1439 ? [from, Math.min(1439, from + 60)] : null;
+}
 function vOpen() {
-  const list = S.sessions.filter(s => (s.mine || []).length || (!['Completed', 'Cancelled'].includes(s.status) && freeGaps(s).length)).sort(byDate);
+  const open = s => !['Completed', 'Cancelled'].includes(s.status);
+  const list = S.sessions.filter(s => (s.mine || []).length || (open(s) && freeGaps(s).length)).sort(byDate);
   $('v').innerHTML = list.length ? list.map(s => {
-    const g = freeGaps(s)[0], free = !['Completed', 'Cancelled'].includes(s.status) && g;
-    return `<div class="card" oninput="pvC('${s.id}')"><h3>${esc(ttl(s))}</h3>
-      <div><b>${dtf(s.date)}</b></div><div>${rng(s.start, s.end)} IST</div>
-      <div class="mut">${s.n} devotees, ${s.per} minutes each</div>
-      ${(s.taken || []).length ? `<div class="mut" style="margin-top:6px">Already taken by others: ${s.taken.map(c => rng(c.start, c.end)).join(', ')}</div>` : ''}
-      ${(s.mine || []).length ? `<div style="margin-top:8px"><b>Your confirmed time</b>${s.mine.map(c => `<div>${rng(c.start, c.end)} <button class="ghost" style="margin:2px 0 2px 8px;padding:4px 10px" onclick="relC('${c.id}')">Cancel</button></div>`).join('')}</div>` : ''}
-      ${free ? `<div style="border-top:1px solid var(--line);margin-top:10px"><b>${(s.mine || []).length ? 'Add more time' : 'Confirm your time'}</b>
-        <label>Your start time</label>${tin('cs_' + s.id, hmm(g[0]), s.start, s.end)}
-        <label>Your end time</label>${tin('ce_' + s.id, hmm(g[1]), s.start, s.end)}
-        <div class="mut" id="cp_${s.id}"></div>
+    const g = open(s) ? defGap(s) : null;
+    return `<div class="card"><h3>${esc(ttl(s))}</h3>
+      ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], ['Live on YouTube', yt(s)]])}
+      ${(s.taken || []).length ? `<b>Already taken by others</b>${timesTable(s.taken)}` : ''}
+      ${(s.mine || []).length ? `<b>Your confirmed time</b>${timesTable(s.mine, true)}` : ''}
+      ${g ? `<div style="border-top:1px solid var(--line);margin-top:10px"><b>${(s.mine || []).length ? 'Add more time' : 'Confirm your time'}</b>
+        <label>Your start time</label>${tin('cs_' + s.id, hmm(g[0]), s.start, '23:59')}
+        <label>Your end time</label>${tin('ce_' + s.id, hmm(g[1]), s.start, '23:59')}
+        <div class="mut">You may type a later end time than the session end.</div>
         <button class="ok" onclick="coverIt('${s.id}')">I am available for this time</button></div>` : ''}</div>`;
   }).join('') : '<div class="card">No open sessions right now. Please check again later.</div>';
-  list.forEach(s => pvC(s.id));
-}
-function pvC(id) {
-  const s = S.sessions.find(x => x.id == id), e = $('cp_' + id);
-  if (!s || !e || !$('cs_' + id)) return;
-  const a = pt($('cs_' + id).value, s.start, s.end), b = pt($('ce_' + id).value, s.start, s.end);
-  if (!a || !b) { e.textContent = ''; return; }
-  const st = tmn(s.start), first = Math.ceil((tmn(a) - st) / s.per), last = Math.floor((tmn(b) - st) / s.per) - 1;
-  e.textContent = last >= first ? `You will cover ${last - first + 1} devotees (${t12(hmm(st + first * s.per))} to ${t12(hmm(st + (last + 1) * s.per))}).` : 'Please choose a longer time.';
 }
 function coverIt(id) {
   const s = S.sessions.find(x => x.id == id);
-  const a = pt($('cs_' + id).value, s.start, s.end), b = pt($('ce_' + id).value, s.start, s.end);
+  const a = pt($('cs_' + id).value, s.start, '23:59'), b = pt($('ce_' + id).value, s.start, '23:59');
   if (!a || !b) return msg('Please type the start and end time, for example 12:30 PM', 1);
   call('claim', { id, start: a, end: b });
 }
@@ -218,15 +234,34 @@ function vMineT() {
     ${mineCourse ? (rc.length ? `<div style="overflow-x:auto"><table class="tb"><tr><th>Date</th><th>Lesson</th><th>Start Time</th><th>End Time</th><th>Action</th></tr>
       ${rc.map(x => `<tr><td>${dtf(x.s.date)}</td><td>${esc(lessonLabel(x.s.course, x.s.lesson))}</td><td>${t12(x.c.start)}</td><td>${t12(x.c.end)}</td><td>${['Completed', 'Cancelled'].includes(x.s.status) ? ''
         : `<button class="bad" style="margin:0;padding:8px 14px" onclick="relC('${x.c.id}')">Cancel</button>`}</td></tr>`).join('')}</table></div>`
-      : '<p class="mut">You have not confirmed any time for this course.</p>') : ''}</div>`;
+      : '<p class="mut">You have not confirmed any time for this course.</p>') : ''}</div>
+    ${mineCourse && rc.length ? `<div class="card"><h3>Mistakes and remarks</h3>${rc.map(x => marksPanel(x.s, x.c)).join('')}</div>` : ''}`;
+}
+function marksPanel(s, c) {
+  const sl = (s.tslots || []).filter(z => tmn(z.start) >= tmn(c.start) && tmn(z.end) <= tmn(c.end));
+  const title = `${esc(lessonLabel(s.course, s.lesson))} &middot; ${dtf(s.date)} &middot; ${t12(c.start)} to ${t12(c.end)}`;
+  let body;
+  if (!sl.length) body = '<p class="mut">No devotees in this time.</p>';
+  else if (!c.over) body = `<p class="mut">You can mark after ${t12(c.end)} on ${dtf(s.date)}, or when all devotees in your time are finished.</p>`;
+  else body = `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Mistakes</th><th>Remarks</th></tr>${sl.map(z => z.status === 'Done'
+    ? `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td><input id="mk_${z.id}" type="number" inputmode="numeric" min="0" style="width:90px" value="${esc(z.mistakes)}"></td><td><input id="rm_${z.id}" style="min-width:200px" maxlength="200" value="${esc(z.remark)}"></td></tr>`
+    : `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td colspan="2" class="mut">${SLL[z.status] || z.status}</td></tr>`).join('')}</table></div>
+    <button class="ok" onclick="saveMarks('${s.id}','${c.id}')">Save</button>`;
+  return `<details><summary>${title}</summary>${body}</details>`;
+}
+function saveMarks(sid, cid) {
+  const s = S.sessions.find(x => x.id == sid), c = s.mine.find(x => x.id == cid);
+  const items = (s.tslots || []).filter(z => tmn(z.start) >= tmn(c.start) && tmn(z.end) <= tmn(c.end) && $('mk_' + z.id))
+    .map(z => ({ slotId: z.id, mistakes: $('mk_' + z.id).value.trim(), remark: $('rm_' + z.id).value.trim() })).filter(i => i.mistakes !== '');
+  if (!items.length) return msg('Please type the number of mistakes for at least one devotee', 1);
+  call('markMany', { items });
 }
 function vMineV() {
   const list = S.sessions.filter(s => (s.mine || []).length).sort((x, y) => ((x.status === 'Completed') - (y.status === 'Completed')) || byDate(x, y));
   $('v').innerHTML = list.length ? list.map(s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
-    <div><b>${dtf(s.date)}</b>, ${rng(s.start, s.end)} IST</div>
-    <div class="mut">${s.n} devotees, ${s.per} minutes each &middot; Done so far: ${s.done}</div>
-    <div style="margin-top:8px"><b>My confirmed time</b>${s.mine.map(c => `<div>${rng(c.start, c.end)} ${['Completed', 'Cancelled'].includes(s.status) ? '' : `<button class="ghost" style="margin:2px 0 2px 8px;padding:4px 10px" onclick="relC('${c.id}')">Cancel</button>`}</div>`).join('')}</div>
-    ${link(s)}${cons(s)}</div>`).join('')
+    ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
+    <b>My confirmed time</b>${timesTable(s.mine, !['Completed', 'Cancelled'].includes(s.status))}
+    ${progress(s)}${cons(s)}</div>`).join('')
     : '<div class="card">You have not confirmed any time yet. Open the Sessions tab to confirm.</div>';
 }
 
@@ -234,37 +269,40 @@ function vMineV() {
 function slotRow(l) {
   const can = l.ready || isAd();
   const b = !can ? '' : l.status === 'Scheduled' ? sbtn(l.id, 'Now', 'Start', 'ok') + sbtn(l.id, 'Done', 'Done', '') + sbtn(l.id, 'Missed', 'Missed', 'bad')
-    : l.status === 'Now' ? sbtn(l.id, 'Done', 'Done', 'ok') + sbtn(l.id, 'Missed', 'Missed the slot', 'bad')
+    : l.status === 'Now' ? sbtn(l.id, 'Done', 'Done', 'ok') + sbtn(l.id, 'Missed', 'Missed', 'bad')
     : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '';
-  const note = l.status === 'Scheduled' && !l.ready ? ' &middot; waiting for teacher or volunteer' : '';
-  return `<div style="padding:10px 0;border-bottom:1px solid var(--line)"><b>${esc(l.roll)}</b> ${esc(l.name)}<br><span class="mut">${rng(l.start, l.end)} &middot; ${SLL[l.status] || l.status}${note}</span><div>${b}</div></div>`;
+  const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
+  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}</td><td>${SLL[l.status] || l.status}${note}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
 }
+const slotTable = list => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isAd() ? '<th>Mistakes</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(slotRow).join('')}</table></div>`;
 function cons(s) {
-  if (!['Confirmed', 'In Progress'].includes(s.status)) return '<p class="mut">The devotee list opens here once a teacher and a volunteer have confirmed the same time.</p>';
-  const sl = s.slots || [], nw = sl.find(x => x.status === 'Now'), nx = sl.filter(x => x.status === 'Scheduled' && x.ready).slice(0, 3);
-  return `<h3 style="margin-top:14px">Now</h3>${nw ? slotRow(nw) : '<p class="mut">No devotee is on right now.</p>'}
-    <h3 style="margin-top:14px">Next ${nx.length === 1 ? 'devotee' : 'devotees'}</h3>${nx.length ? nx.map(slotRow).join('') : '<p class="mut">No more devotees waiting.</p>'}
-    <details><summary>All devotees (${sl.length})</summary>${sl.map(slotRow).join('')}</details>`;
+  const sl = s.slots || [];
+  if (!['Confirmed', 'In Progress'].includes(s.status)) return isAd() && sl.length ? `<details><summary>All devotees</summary>${slotTable(sl)}</details>` : '';
+  const nw = sl.find(x => x.status === 'Now'), nx = sl.filter(x => x.status === 'Scheduled' && x.ready).slice(0, 3);
+  return `<h3 style="margin-top:14px">Now</h3>${nw ? slotTable([nw]) : '<p class="mut">No devotee is on right now.</p>'}
+    <h3 style="margin-top:14px">Next 3</h3>${nx.length ? slotTable(nx) : '<p class="mut">No more devotees waiting.</p>'}
+    <details><summary>All devotees</summary>${slotTable(sl)}</details>`;
 }
 function setSlot(id, st) { call('slot', { slotId: id, status: st }); }
 
 // ---------- Admin ----------
-function covLine(s, rn, label) {
+function covTable(s, rn, label) {
   const l = (s.covers || []).filter(c => c.role === rn).sort((a, b) => a.start.localeCompare(b.start));
-  return label + ': ' + (l.length ? l.map(c => esc(c.name) + ' (' + rng(c.start, c.end) + ')').join(', ') : 'Not yet confirmed');
+  return `<b>${label}</b>` + (l.length ? `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Name</th><th>From</th><th>To</th><th>Action</th></tr>${l.map(c => `<tr><td>${esc(c.name)}</td><td>${t12(c.start)}</td><td>${t12(c.end)}</td><td><button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Remove</button></td></tr>`).join('')}</table></div>` : '<p class="mut" style="margin:4px 0 10px">Not yet confirmed</p>');
 }
 function vAdmin() {
   if (!S.sessions.length) { $('v').innerHTML = '<div class="card">No sessions yet. Use "Create session".</div>'; return; }
-  $('v').innerHTML = S.sessions.slice().sort((x, y) => byDate(y, x)).map(s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
-    <div><b>${dtf(s.date)}</b>, ${rng(s.start, s.end)} IST</div>
-    <div class="mut">${s.n} devotees, ${s.per} minutes each &middot; Done so far: ${s.done}<br>${covLine(s, 'Teacher', 'Teachers')}<br>${covLine(s, 'Volunteer', 'Zoom Volunteers')}<br>Devotee slots ready: ${s.ready} of ${s.n}</div>
-    ${s.now ? `<div style="margin-top:6px"><b>Now participating: ${esc(s.now)}</b></div>` : ''}${link(s)}
+  $('v').innerHTML = S.sessions.slice().sort((x, y) => ((x.status === 'Cancelled') - (y.status === 'Cancelled')) || byDate(y, x)).map(s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
+    ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], ['Teacher and volunteer cover', s.ready >= s.n ? 'All devotee slots' : s.ready ? 'Some devotee slots' : 'No devotee slots yet'], ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
+    ${covTable(s, 'Teacher', 'Teachers')}${covTable(s, 'Volunteer', 'Zoom Volunteers')}
+    ${progress(s)}
     <details><summary>Admin options</summary>
       <label>Session status</label><select id="st_${s.id}">${S.statuses.map(x => `<option ${x == s.status ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <button onclick="call('status',{id:'${s.id}',status:$('st_${s.id}').value}).then(ok=>ok&&msg('Status updated'))">Update status</button>
       <label>Zoom link</label><input id="z_${s.id}" value="${esc(s.zoom)}" placeholder="https://zoom.us/j/...">
-      <button onclick="call('setZoom',{id:'${s.id}',zoom:$('z_${s.id}').value.trim()}).then(ok=>ok&&msg('Zoom link saved'))">Save link</button><br>
-      ${(s.covers || []).map(c => `<button class="ghost" onclick="relC('${c.id}')">Remove ${c.role === 'Volunteer' ? 'volunteer' : 'teacher'}: ${esc(c.name)}</button>`).join('')}
+      <button onclick="call('setZoom',{id:'${s.id}',zoom:$('z_${s.id}').value.trim()}).then(ok=>ok&&msg('Zoom link saved'))">Save link</button>
+      <label>YouTube live link</label><input id="y_${s.id}" value="${esc(s.youtube)}" placeholder="https://www.youtube.com/live/...">
+      <button onclick="call('setYoutube',{id:'${s.id}',youtube:$('y_${s.id}').value.trim()}).then(ok=>ok&&msg('YouTube link saved'))">Save YouTube link</button><br>
       <button class="ghost" onclick="copyTimes('${s.id}')">Copy devotee timings</button>
       <button class="ghost" onclick="waS('${s.id}')">Share on WhatsApp</button>
       <button class="bad" onclick="delS('${s.id}')">Delete session</button></details>
@@ -284,7 +322,7 @@ function copyTimes(id) {
 
 function vRequest() {
   $('v').innerHTML = `<div class="card" oninput="prevS()"><h3>Create a session</h3>
-  <p class="mut">Type the start time and the minutes for each devotee. The end time is worked out for you. Every devotee of the course gets a slot. The first devotee moves by one roll number for each new dashakam.</p>
+  <p class="mut">Type the start time and the minutes for each devotee. The end time is worked out for you. Every devotee of the course gets a slot. The first session is in roll number order. After that, devotees with the fewest mistakes come first.</p>
   <label>Course</label><select id="rc" onchange="prevS()">${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
   <label>Dashakam or chapter number (for example 59)</label><input id="rles" type="number" inputmode="numeric" min="1">
   <label>Date</label><input id="rdt" type="date">
@@ -292,19 +330,19 @@ function vRequest() {
   <label>Minutes for each devotee</label><input id="rper" type="number" inputmode="numeric" min="1" max="240" placeholder="for example 10">
   <div id="rpv" class="mut" style="margin-top:10px"></div>
   <label>Zoom link (optional, can be added later)</label><input id="rz" placeholder="https://zoom.us/j/...">
+  <label>YouTube live link (optional, can be added later)</label><input id="ry" placeholder="https://www.youtube.com/live/...">
   <button onclick="reqS()">Create session</button></div>`;
   prevS();
 }
 function prevS() {
   const c = $('rc').value, st = pt($('rst').value), per = +$('rper').value;
   const tot = S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && (!u.course || u.course === c)).length;
-  const n = tot;
-  let t = tot ? n + ' devotees will get a slot.' : 'No devotees found for this course.';
-  if (tot && st && per > 0) { const e = tmn(st) + n * per; t += ' The session will end at ' + t12(f24(Math.floor(e / 60) % 24, e % 60)) + (e > 1439 ? ' (too late, past midnight)' : '') + '.'; }
+  let t = tot ? '' : 'No devotees found for this course.';
+  if (tot && st && per > 0) { const e = tmn(st) + tot * per; t = 'The session will end at about ' + t12(f24(Math.floor(e / 60) % 24, e % 60)) + (e > 1439 ? ' (too late, past midnight)' : '') + '.'; }
   $('rpv').textContent = t;
 }
 async function reqS() {
-  const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, lesson: $('rles').value, zoom: $('rz').value.trim() };
+  const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, lesson: $('rles').value, zoom: $('rz').value.trim(), youtube: $('ry').value.trim() };
   if (!x.course || !x.lesson || !x.date || !x.start || !x.per) return msg('Please fill the course, dashakam number, date, start time (with AM or PM, for example 9:00 AM) and minutes for each devotee', 1);
   if (await call('createSession', x)) { tab = 'sessions'; render(); }
 }
@@ -312,21 +350,27 @@ async function reqS() {
 // ---------- Devotee ----------
 function devNo(id) { if (confirm('Mark Not Available for this session?')) call('devSlot', { id, resp: 'No' }).then(ok => ok && msg('Noted. You are marked Not Available for this session.')); }
 function devYes(id) { call('devSlot', { id, resp: 'Yes' }).then(ok => ok && msg('Thank you. You are available again.')); }
+function devProg(s) {
+  const pr = s.prog || [], by = st => pr.filter(x => x.status === st);
+  const r = [['Now', by('Now')], ['Done', by('Done')], ['Missed the slot', by('Missed')], ['Not available', by('Not Available')], ['Waiting', by('Scheduled')]].filter(x => x[1].length);
+  return r.length ? `<b>Progress of the session</b><div style="overflow-x:auto"><table class="tb sm"><tr><th>Status</th><th>Roll numbers</th></tr>${r.map(x => `<tr><td>${x[0]}</td><td>${rollRanges(x[1])}</td></tr>`).join('')}</table></div>` : '';
+}
 function vDevotee() {
+  const today = S.today;
   const list = S.sessions.filter(s => s.my).sort((x, y) => ((x.status === 'Completed') - (y.status === 'Completed')) || byDate(x, y));
   $('v').innerHTML = list.length ? list.map(s => {
-    const m = s.my, done = s.status === 'Completed';
-    const turn = done ? 'This session is completed.' : s.now ? `Now participating: <b>${esc(s.now)}</b>` : (s.status === 'In Progress' ? 'Waiting for the next devotee.' : 'The session has not started yet.');
-    const mine = m.status === 'Scheduled' ? (!m.ready ? '' : m.ahead > 0 ? m.ahead + ' devotees before you.' : 'You are next.') : m.status === 'Now' ? 'It is your turn now. Please join.' : m.status === 'Done' ? 'Your slot is done.' : m.status === 'Missed' ? 'You missed your slot.' : 'You have marked Not Available.';
-    const when = m.ready || m.status !== 'Scheduled' ? `<div style="margin-top:10px">Your approximate time:<br><b style="font-size:22px">${rng(m.start, m.end)}</b></div>`
-      : '<div class="mut" style="margin-top:10px">Your time will be shown once a teacher and a volunteer confirm it.</div>';
-    return `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(s.status)}</span>
-      <div style="margin-top:6px"><b>${dtf(s.date)}</b></div>
-      <div class="mut">Session time: ${rng(s.start, s.end)} IST</div>
-      ${when}
-      <div style="margin-top:10px">${turn}</div><div class="mut">${mine}</div>${link(s)}
-      ${m.status === 'Scheduled' && !done ? `<button class="bad" onclick="devNo('${s.id}')">Not Available</button>` : ''}
-      ${m.status === 'Not Available' && !done ? `<button class="ok" onclick="devYes('${s.id}')">I am available</button>` : ''}</div>`;
+    const m = s.my, done = s.status === 'Completed', future = s.date > today;
+    const mst = future && m.status === 'Now' ? 'Scheduled' : m.status;
+    const turn = future ? 'Not started yet' : done ? 'This session is completed' : s.now ? `<b>${esc(s.now)}</b>` : (s.status === 'In Progress' ? 'Waiting for the next devotee' : 'Not started yet');
+    const mine = mst === 'Scheduled' ? (!m.ready ? 'Waiting for confirmation' : future ? 'Upcoming session' : 'Waiting for your turn') : mst === 'Now' ? '<b>Your turn now. Please join.</b>' : mst === 'Done' ? 'Your slot is done' : mst === 'Missed' ? 'You missed your slot' : 'You marked Not Available';
+    const when = m.ready || mst !== 'Scheduled' ? `<b style="font-size:20px">${rng(m.start, m.end)}</b>` : 'Will be shown once a teacher and a volunteer confirm';
+    const dayTag = future ? ' (upcoming)' : s.date === today ? ' (today)' : '';
+    return `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(future && s.status === 'In Progress' ? 'Confirmed' : s.status)}</span>
+      ${kv([['Date', dtf(s.date) + dayTag], ['Session time', rng(s.start, s.end)], ['Your approximate time', when], ['Now participating', turn], ['Your status', mine],
+        ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
+      ${future ? '' : devProg(s)}
+      ${(mst === 'Scheduled' || mst === 'Now') && !done ? `<button class="bad" onclick="devNo('${s.id}')">Not Available</button>` : ''}
+      ${mst === 'Not Available' && !done ? `<button class="ok" onclick="devYes('${s.id}')">I am available</button>` : ''}</div>`;
   }).join('') : '<div class="card">No session is scheduled for you right now. Please check again later.</div>';
 }
 
