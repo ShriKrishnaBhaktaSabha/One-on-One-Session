@@ -266,18 +266,21 @@ function vMineV() {
 }
 
 // ---------- Volunteer / Admin: devotee slots ----------
-function slotRow(l) {
-  const can = l.ready || isAd();
+function slotRow(l, ro) {
+  const can = !ro && (l.ready || isAd());
   const b = !can ? '' : l.status === 'Scheduled' ? sbtn(l.id, 'Now', 'Start', 'ok') + sbtn(l.id, 'Done', 'Done', '') + sbtn(l.id, 'Missed', 'Missed', 'bad')
     : l.status === 'Now' ? sbtn(l.id, 'Done', 'Done', 'ok') + sbtn(l.id, 'Missed', 'Missed', 'bad')
     : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '';
   const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
   return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}</td><td>${SLL[l.status] || l.status}${note}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
 }
-const slotTable = list => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isAd() ? '<th>Mistakes</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(slotRow).join('')}</table></div>`;
+const slotTable = (list, ro) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isAd() ? '<th>Mistakes</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(l => slotRow(l, ro)).join('')}</table></div>`;
 function cons(s) {
   const sl = s.slots || [];
-  if (!['Confirmed', 'In Progress'].includes(s.status)) return isAd() && sl.length ? `<details><summary>All devotees</summary>${slotTable(sl)}</details>` : '';
+  if (!['Confirmed', 'In Progress'].includes(s.status)) {
+    // cancelled or waiting sessions are shown read-only; a completed session can still be corrected
+    return sl.length && (isAd() || s.status === 'Completed') ? `<details><summary>All devotees</summary>${slotTable(sl, ['Cancelled', 'Awaiting Confirmation'].includes(s.status))}</details>` : '';
+  }
   const nw = sl.find(x => x.status === 'Now'), nx = sl.filter(x => x.status === 'Scheduled' && x.ready).slice(0, 3);
   return `<h3 style="margin-top:14px">Now</h3>${nw ? slotTable([nw]) : '<p class="mut">No devotee is on right now.</p>'}
     <h3 style="margin-top:14px">Next 3</h3>${nx.length ? slotTable(nx) : '<p class="mut">No more devotees waiting.</p>'}
