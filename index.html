@@ -153,7 +153,7 @@ function pv(id, lo, hi) {
 const tin = (id, val, lo, hi) => `<input id="${id}" type="text" autocomplete="off" placeholder="for example 12:30 PM" value="${val ? t12(val) : ''}" oninput="pv('${id}','${lo || ''}','${hi || ''}')"><div class="mut" id="${id}_p"></div>`;
 
 const lessonLabel = (c, n) => !n ? '' : (/narayaneeyam/i.test(c) ? 'Dashakam ' : /gita/i.test(c) ? 'Chapter ' : 'Lesson ') + n;
-const ttl = s => s.course + (s.lesson ? ' - ' + lessonLabel(s.course, s.lesson) : '');
+const ttl = s => s.course + (s.lesson ? ' - ' + lessonLabel(s.course, s.lesson) : '') + (s.parts > 1 && s.part ? ' - Part ' + s.part : '');
 const SLL = { 'Scheduled': 'Waiting', 'Now': 'Now', 'Done': 'Done', 'Missed': 'Missed the slot', 'Not Available': 'Not available' };
 const stl = s => s.status === 'Awaiting Confirmation' ? (!s.tc && !s.vc ? 'Waiting for Teacher and Volunteer' : !s.tc ? 'Waiting for Teacher' : !s.vc ? 'Waiting for Volunteer' : 'Waiting for matching times') : s.status;
 const byDate = (x, y) => (String(x.date) + String(x.start)).localeCompare(String(y.date) + String(y.start));
@@ -281,9 +281,9 @@ function cons(s) {
     // cancelled or waiting sessions are shown read-only; a completed session can still be corrected
     return sl.length && (isAd() || s.status === 'Completed') ? `<details><summary>All devotees</summary>${slotTable(sl, ['Cancelled', 'Awaiting Confirmation'].includes(s.status))}</details>` : '';
   }
-  const nw = sl.find(x => x.status === 'Now'), nx = sl.filter(x => x.status === 'Scheduled' && x.ready).slice(0, 3);
+  const nw = sl.find(x => x.status === 'Now'), nx = sl.filter(x => x.status === 'Scheduled').slice(0, 3);
   return `<h3 style="margin-top:14px">Now</h3>${nw ? slotTable([nw]) : '<p class="mut">No devotee is on right now.</p>'}
-    <h3 style="margin-top:14px">Next 3</h3>${nx.length ? slotTable(nx) : '<p class="mut">No more devotees waiting.</p>'}
+    <h3 style="margin-top:14px">Next 3</h3>${nx.length ? slotTable(nx) : '<p class="mut">' + (isAd() ? 'No more devotees waiting.' : 'No more devotees waiting in your confirmed time.') + '</p>'}
     <details><summary>All devotees</summary>${slotTable(sl)}</details>`;
 }
 function setSlot(id, st) { call('slot', { slotId: id, status: st }); }
@@ -300,8 +300,9 @@ function vAdmin() {
     ${covTable(s, 'Teacher', 'Teachers')}${covTable(s, 'Volunteer', 'Zoom Volunteers')}
     ${progress(s)}
     <details><summary>Admin options</summary>
-      <label>Session status</label><select id="st_${s.id}">${S.statuses.map(x => `<option ${x == s.status ? 'selected' : ''}>${x}</option>`).join('')}</select>
-      <button onclick="call('status',{id:'${s.id}',status:$('st_${s.id}').value}).then(ok=>ok&&msg('Status updated'))">Update status</button>
+      <p class="mut" style="margin:6px 0">Session status changes by itself. Use these only for special cases.</p>
+      ${['Cancelled', 'Completed'].includes(s.status) ? `<button class="ghost" onclick="sact('${s.id}','reopen','Reopen this session?')">Reopen session</button>`
+        : `<button class="ghost" onclick="sact('${s.id}','complete','Mark this session as completed?')">Mark as completed</button><button class="ghost" onclick="sact('${s.id}','cancel','Cancel this session?')">Cancel session</button>`}
       <label>Zoom link</label><input id="z_${s.id}" value="${esc(s.zoom)}" placeholder="https://zoom.us/j/...">
       <button onclick="call('setZoom',{id:'${s.id}',zoom:$('z_${s.id}').value.trim()}).then(ok=>ok&&msg('Zoom link saved'))">Save link</button>
       <label>YouTube live link</label><input id="y_${s.id}" value="${esc(s.youtube)}" placeholder="https://www.youtube.com/live/...">
@@ -311,7 +312,14 @@ function vAdmin() {
       <button class="bad" onclick="delS('${s.id}')">Delete session</button></details>
     ${cons(s)}</div>`).join('');
 }
-function delS(id) { if (confirm('Delete this session and all its devotee slots?')) call('deleteSession', { id }).then(ok => ok && msg('Session deleted')); }
+function sact(id, what, q) { if (confirm(q)) call('sessionAction', { id, do: what }).then(ok => ok && msg('Done.')); }
+function delS(id) {
+  const s = S.sessions.find(x => x.id == id);
+  const started = (s.slots || []).some(x => ['Now', 'Done', 'Missed'].includes(x.status));
+  if (!confirm('Delete this session and all its devotee slots?')) return;
+  if (started && !confirm('This session has already started. Deleting it also removes the done slots, mistakes and remarks recorded in it. Delete anyway?')) return;
+  call('deleteSession', { id, force: started }).then(ok => ok && msg('Session deleted'));
+}
 function waS(id) {
   const s = S.sessions.find(x => x.id == id);
   const t = `Hari Om\nOne on One Session\nCourse: ${ttl(s)}\nDate: ${dtf(s.date)}\nTime: ${rng(s.start, s.end)} IST\nTeachers and Zoom Volunteers, please open the app and confirm the time you are available.`;
@@ -325,12 +333,13 @@ function copyTimes(id) {
 
 function vRequest() {
   $('v').innerHTML = `<div class="card" oninput="prevS()"><h3>Create a session</h3>
-  <p class="mut">Type the start time and the minutes for each devotee. The end time is worked out for you. Every devotee of the course gets a slot. The first session is in roll number order. After that, devotees with the fewest mistakes come first.</p>
+  <p class="mut">Type the start time and the minutes for each devotee. The end time is worked out for you. Every devotee of the course gets a slot. The first session is in roll number order. After that, devotees with the fewest mistakes come first. To split one dashakam into parts, fill the number of devotees for this part; the next part takes the rest.</p>
   <label>Course</label><select id="rc" onchange="prevS()">${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
   <label>Dashakam or chapter number (for example 59)</label><input id="rles" type="number" inputmode="numeric" min="1">
   <label>Date</label><input id="rdt" type="date">
   <label>Start time (IST)</label>${tin('rst', '')}
   <label>Minutes for each devotee</label><input id="rper" type="number" inputmode="numeric" min="1" max="240" placeholder="for example 10">
+  <label>Number of devotees in this session (leave blank for all)</label><input id="rcnt" type="number" inputmode="numeric" min="1" placeholder="Fill only to split a dashakam into parts">
   <div id="rpv" class="mut" style="margin-top:10px"></div>
   <label>Zoom link (optional, can be added later)</label><input id="rz" placeholder="https://zoom.us/j/...">
   <label>YouTube live link (optional, can be added later)</label><input id="ry" placeholder="https://www.youtube.com/live/...">
@@ -338,14 +347,14 @@ function vRequest() {
   prevS();
 }
 function prevS() {
-  const c = $('rc').value, st = pt($('rst').value), per = +$('rper').value;
+  const c = $('rc').value, st = pt($('rst').value), per = +$('rper').value, cnt = +$('rcnt').value;
   const tot = S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && (!u.course || u.course === c)).length;
   let t = tot ? '' : 'No devotees found for this course.';
-  if (tot && st && per > 0) { const e = tmn(st) + tot * per; t = 'The session will end at about ' + t12(f24(Math.floor(e / 60) % 24, e % 60)) + (e > 1439 ? ' (too late, past midnight)' : '') + '.'; }
+  if (tot && st && per > 0) { const e = tmn(st) + (cnt > 0 ? Math.min(cnt, tot) : tot) * per; t = 'The session will end at about ' + t12(f24(Math.floor(e / 60) % 24, e % 60)) + (e > 1439 ? ' (too late, past midnight)' : '') + '.'; }
   $('rpv').textContent = t;
 }
 async function reqS() {
-  const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, lesson: $('rles').value, zoom: $('rz').value.trim(), youtube: $('ry').value.trim() };
+  const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, count: $('rcnt').value, lesson: $('rles').value, zoom: $('rz').value.trim(), youtube: $('ry').value.trim() };
   if (!x.course || !x.lesson || !x.date || !x.start || !x.per) return msg('Please fill the course, dashakam number, date, start time (with AM or PM, for example 9:00 AM) and minutes for each devotee', 1);
   if (await call('createSession', x)) { tab = 'sessions'; render(); }
 }
