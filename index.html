@@ -31,6 +31,12 @@ nav button{margin:4px 0}
 #popbox.bad{border-top-color:var(--bad)}
 #poptxt{font-size:20px;margin:0 0 6px}
 .tb{width:100%;border-collapse:collapse;margin-top:12px}.tb th,.tb td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}.tb th{color:var(--mut);font-size:16px}
+.vid{position:relative;width:100%;max-width:760px;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden}.vid iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#wait{position:fixed;inset:0;background:rgba(255,255,255,.55);display:flex;align-items:center;justify-content:center;z-index:60}
+#wait[hidden]{display:none}
+#waitbox{background:#fff;border:2px solid var(--pri);border-radius:12px;padding:18px 26px;text-align:center;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.spin{width:34px;height:34px;margin:0 auto 8px;border:5px solid var(--line);border-top-color:var(--pri);border-radius:50%;animation:sp 0.8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
 .kv{border-collapse:collapse;margin:6px 0}.kv th{text-align:left;color:var(--mut);font-weight:600;padding:5px 16px 5px 0;white-space:nowrap;vertical-align:top}.kv td{padding:5px 0}
 .tb.sm th,.tb.sm td{padding:8px 8px 8px 0;font-size:16px}
 details{margin-top:10px}summary{cursor:pointer;font-weight:600;color:var(--pri)}
@@ -39,6 +45,8 @@ a{color:var(--pri);font-weight:600}
 </head>
 <body>
 <div id="pop" role="alertdialog" aria-modal="true" aria-labelledby="poptxt" hidden><div id="popbox"><p id="poptxt"></p><button id="popok" onclick="closePop()">OK</button></div></div>
+<div id="wait" hidden><div id="waitbox"><div class="spin"></div>Please wait...</div></div>
+<div id="liveBox" hidden></div>
 <div id="app"></div>
 <script>
 // 1) Paste your Apps Script Web App URL here after deploying
@@ -46,7 +54,7 @@ const API = 'https://script.google.com/macros/s/AKfycbz8V6ehBJkwTXLtDIBFlxBJJGVP
 
 const DUR = [15, 20, 30, 45, 60, 75, 90, 120];
 const ROLES = ['Teacher', 'Zoom Volunteer', 'Devotee'];
-let cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
+let busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -56,14 +64,24 @@ function msg(t, bad) {
 }
 function closePop() { $('pop').hidden = true; }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });
+function showWait(on) {
+  clearTimeout(waitT);
+  if (on) waitT = setTimeout(() => { $('wait').hidden = false; }, 120); else $('wait').hidden = true;
+}
 async function call(action, extra) {
+  if (busy) return false;   // one click at a time: a second tap while the first is still working is ignored
+  busy = true; showWait(true);
   try {
     const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action }, cred, extra || {})) });
     const j = await r.json();
     if (!j.ok) throw new Error(j.error);
     if (!j.sessions) throw new Error('The Google script is an older version. Please deploy the new Code.gs as a New version, then refresh this page.');
     S = j; render(); if (j.notice) msg(j.notice); return true;
-  } catch (e) { msg(e.message || 'Network problem. Please try again.', 1); return false; }
+  } catch (e) {
+    const m = e.message || 'Network problem. Please try again.';
+    msg(/^Unknown action/.test(m) ? 'The Google script is an older version and does not know this button yet. Please deploy the newest Code.gs as a New version (Deploy, Manage deployments, Edit, New version, Deploy), then refresh this page.' : m, 1);
+    return false;
+  } finally { busy = false; showWait(false); }
 }
 async function doReg() {
   const x = { action: 'register', name: $('rn').value.trim(), mobile: $('rm').value.trim(), role: $('rr').value, pin: $('rp').value.trim() };
@@ -87,7 +105,7 @@ async function login() {
   if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
   else cred = null;
 }
-function logout() { cred = null; S = null; try { sessionStorage.clear(); } catch (e) {} render(); }
+function logout() { cred = null; S = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = ''; try { sessionStorage.clear(); } catch (e) {} render(); }
 const isAd = () => S.user.role === 'Super Admin' || S.user.role === 'Admin';
 const opts = (role, blank) => (blank ? '<option value="">-- Select --</option>' : '') +
   S.users.filter(u => u.role === role && u.status === 'Active').map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
@@ -115,9 +133,12 @@ function render() {
     return;
   }
   const r = S.user.role, ad = isAd();
+  // a teacher or volunteer who has already confirmed a time opens My slots first; otherwise Sessions
+  if (!tabSet) { tabSet = true; if (['Teacher', 'Zoom Volunteer'].includes(r)) tab = S.sessions.some(s => (s.mine || []).length) ? 'mine' : 'sessions'; }
   const tabs = [['sessions', r === 'Devotee' ? 'My sessions' : 'Sessions']];
   if (['Teacher', 'Zoom Volunteer'].includes(r)) tabs.push(['mine', 'My slots']);
   if (ad) tabs.push(['request', 'Create session']);
+  if (ad) tabs.push(['links', 'Links']);
   const pn = ad ? S.users.filter(u => u.status === 'Pending').length : 0;
   if (ad) tabs.push(['users', 'Users' + (pn ? ' (' + pn + ' pending)' : '')]);
   if (r === 'Super Admin') tabs.push(['courses', 'Courses']);
@@ -125,7 +146,8 @@ function render() {
   a.innerHTML = `<header><b>${esc(S.user.name)} (${esc(r)})</b><span>
     <button class="ghost" onclick="call('data')">Refresh</button>${r === 'Devotee' ? '' : '<button class="ghost" onclick="chPin()">Change PIN</button>'}<button class="ghost" onclick="logout()">Logout</button></span></header>
     <main><nav>${tabs.map(t => `<button class="${tab == t[0] ? '' : 'ghost'}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('')}</nav><div id="v"></div></main>`;
-  ({ sessions: vSessions, mine: vMine, request: vRequest, users: vUsers, courses: vCourses })[tab]();
+  ({ sessions: vSessions, mine: vMine, request: vRequest, links: vLinks, users: vUsers, courses: vCourses })[tab]();
+  syncLive();
 }
 
 const t12 = t => { if (!t) return ''; const p = String(t).split(':'), h = +p[0]; return ((h % 12) || 12) + ':' + p[1] + ' ' + (h < 12 ? 'AM' : 'PM'); };
@@ -169,7 +191,8 @@ function vSessions() {
 
 // ---------- small building blocks ----------
 const kv = rows => `<table class="kv">${rows.filter(r => r[1] !== null && r[1] !== '').map(r => `<tr><th>${r[0]}</th><td>${r[1]}</td></tr>`).join('')}</table>`;
-const timesTable = (l, cancel) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>From</th><th>To</th>${cancel ? '<th>Action</th>' : ''}</tr>${l.map(c => `<tr><td>${t12(c.start)}</td><td>${t12(c.end)}</td>${cancel ? `<td><button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Cancel</button></td>` : ''}</tr>`).join('')}</table></div>`;
+const byStart = (a, b) => tmn(a.start) - tmn(b.start);
+const timesTable = (l0, cancel) => { const l = l0.slice().sort(byStart); return `<div style="overflow-x:auto"><table class="tb sm"><tr><th>From</th><th>To</th>${cancel ? '<th>Action</th>' : ''}</tr>${l.map(c => `<tr><td>${t12(c.start)}</td><td>${t12(c.end)}</td>${cancel ? `<td><button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Cancel</button></td>` : ''}</tr>`).join('')}</table></div>`; };
 function rollRanges(list) {
   const a = list.slice().sort((x, y) => x.order - y.order), out = [];
   let i = 0;
@@ -201,7 +224,7 @@ function defGap(s) {
 }
 function vOpen() {
   const open = s => !['Completed', 'Cancelled'].includes(s.status);
-  const list = S.sessions.filter(s => (s.mine || []).length || (open(s) && freeGaps(s).length)).sort(byDate);
+  const list = S.sessions.filter(s => (s.mine || []).length || (open(s) && defGap(s))).sort(byDate);
   $('v').innerHTML = list.length ? list.map(s => {
     const g = open(s) ? defGap(s) : null;
     return `<div class="card"><h3>${esc(ttl(s))}</h3>
@@ -211,7 +234,7 @@ function vOpen() {
       ${g ? `<div style="border-top:1px solid var(--line);margin-top:10px"><b>${(s.mine || []).length ? 'Add more time' : 'Confirm your time'}</b>
         <label>Your start time</label>${tin('cs_' + s.id, hmm(g[0]), s.start, '23:59')}
         <label>Your end time</label>${tin('ce_' + s.id, hmm(g[1]), s.start, '23:59')}
-        <div class="mut">You may type a later end time than the session end.</div>
+        <div class="mut">${freeGaps(s).length ? 'You may type a later end time than the session end.' : 'All the session time is taken. You can add extra time after the end, in case the session runs late.'}</div>
         <button class="ok" onclick="coverIt('${s.id}')">I am available for this time</button></div>` : ''}</div>`;
   }).join('') : '<div class="card">No open sessions right now. Please check again later.</div>';
 }
@@ -281,9 +304,9 @@ function cons(s) {
     // cancelled or waiting sessions are shown read-only; a completed session can still be corrected
     return sl.length && (isAd() || s.status === 'Completed') ? `<details><summary>All devotees</summary>${slotTable(sl, ['Cancelled', 'Awaiting Confirmation'].includes(s.status))}</details>` : '';
   }
-  const nw = sl.find(x => x.status === 'Now'), nx = sl.filter(x => x.status === 'Scheduled').slice(0, 3);
+  const nw = sl.find(x => x.status === 'Now'), nx = sl.filter(x => x.status === 'Scheduled').slice(0, 10);
   return `<h3 style="margin-top:14px">Now</h3>${nw ? slotTable([nw]) : '<p class="mut">No devotee is on right now.</p>'}
-    <h3 style="margin-top:14px">Next 3</h3>${nx.length ? slotTable(nx) : '<p class="mut">' + (isAd() ? 'No more devotees waiting.' : 'No more devotees waiting in your confirmed time.') + '</p>'}
+    <h3 style="margin-top:14px">Next 10</h3>${nx.length ? slotTable(nx) : '<p class="mut">' + (isAd() ? 'No more devotees waiting.' : 'No more devotees waiting in your confirmed time.') + '</p>'}
     <details><summary>All devotees</summary>${slotTable(sl)}</details>`;
 }
 function setSlot(id, st) { call('slot', { slotId: id, status: st }); }
@@ -295,22 +318,26 @@ function covTable(s, rn, label) {
 }
 function vAdmin() {
   if (!S.sessions.length) { $('v').innerHTML = '<div class="card">No sessions yet. Use "Create session".</div>'; return; }
-  $('v').innerHTML = S.sessions.slice().sort((x, y) => ((x.status === 'Cancelled') - (y.status === 'Cancelled')) || byDate(y, x)).map(s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
+  const card = s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
     ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], ['Teacher and volunteer cover', s.ready >= s.n ? 'All devotee slots' : s.ready ? 'Some devotee slots' : 'No devotee slots yet'], ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
     ${covTable(s, 'Teacher', 'Teachers')}${covTable(s, 'Volunteer', 'Zoom Volunteers')}
-    ${progress(s)}
+    ${s.status === 'Cancelled' ? '' : progress(s)}
     <details><summary>Admin options</summary>
       <p class="mut" style="margin:6px 0">Session status changes by itself. Use these only for special cases.</p>
       ${['Cancelled', 'Completed'].includes(s.status) ? `<button class="ghost" onclick="sact('${s.id}','reopen','Reopen this session?')">Reopen session</button>`
         : `<button class="ghost" onclick="sact('${s.id}','complete','Mark this session as completed?')">Mark as completed</button><button class="ghost" onclick="sact('${s.id}','cancel','Cancel this session?')">Cancel session</button>`}
-      <label>Zoom link</label><input id="z_${s.id}" value="${esc(s.zoom)}" placeholder="https://zoom.us/j/...">
+      <label>Zoom link for this session only (empty = course link)</label><input id="z_${s.id}" value="${esc(s.zoom)}" placeholder="https://zoom.us/j/...">
       <button onclick="call('setZoom',{id:'${s.id}',zoom:$('z_${s.id}').value.trim()}).then(ok=>ok&&msg('Zoom link saved'))">Save link</button>
-      <label>YouTube live link</label><input id="y_${s.id}" value="${esc(s.youtube)}" placeholder="https://www.youtube.com/live/...">
+      <label>YouTube link for this session only (optional)</label><input id="y_${s.id}" value="${esc(s.youtube)}" placeholder="https://www.youtube.com/live/...">
       <button onclick="call('setYoutube',{id:'${s.id}',youtube:$('y_${s.id}').value.trim()}).then(ok=>ok&&msg('YouTube link saved'))">Save YouTube link</button><br>
       <button class="ghost" onclick="copyTimes('${s.id}')">Copy devotee timings</button>
       <button class="ghost" onclick="waS('${s.id}')">Share on WhatsApp</button>
       <button class="bad" onclick="delS('${s.id}')">Delete session</button></details>
-    ${cons(s)}</div>`).join('');
+    ${s.status === 'Cancelled' ? '' : cons(s)}</div>`;
+  // cancelled sessions are kept in a closed section so old test records do not confuse the live ones
+  const sorted = S.sessions.slice().sort((x, y) => byDate(y, x));
+  const live = sorted.filter(s => s.status !== 'Cancelled'), canc = sorted.filter(s => s.status === 'Cancelled');
+  $('v').innerHTML = live.map(card).join('') + (canc.length ? `<details class="card"><summary>Cancelled sessions (${canc.length})</summary>${canc.map(card).join('')}</details>` : '');
 }
 function sact(id, what, q) { if (confirm(q)) call('sessionAction', { id, do: what }).then(ok => ok && msg('Done.')); }
 function delS(id) {
@@ -341,8 +368,7 @@ function vRequest() {
   <label>Minutes for each devotee</label><input id="rper" type="number" inputmode="numeric" min="1" max="240" placeholder="for example 10">
   <label>Number of devotees in this session (leave blank for all)</label><input id="rcnt" type="number" inputmode="numeric" min="1" placeholder="Fill only to split a dashakam into parts">
   <div id="rpv" class="mut" style="margin-top:10px"></div>
-  <label>Zoom link (optional, can be added later)</label><input id="rz" placeholder="https://zoom.us/j/...">
-  <label>YouTube live link (optional, can be added later)</label><input id="ry" placeholder="https://www.youtube.com/live/...">
+  <p class="mut">The Zoom link comes from the course and the YouTube channel is common to all sessions (see the Links tab).</p>
   <button onclick="reqS()">Create session</button></div>`;
   prevS();
 }
@@ -354,7 +380,7 @@ function prevS() {
   $('rpv').textContent = t;
 }
 async function reqS() {
-  const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, count: $('rcnt').value, lesson: $('rles').value, zoom: $('rz').value.trim(), youtube: $('ry').value.trim() };
+  const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, count: $('rcnt').value, lesson: $('rles').value };
   if (!x.course || !x.lesson || !x.date || !x.start || !x.per) return msg('Please fill the course, dashakam number, date, start time (with AM or PM, for example 9:00 AM) and minutes for each devotee', 1);
   if (await call('createSession', x)) { tab = 'sessions'; render(); }
 }
@@ -379,10 +405,11 @@ function vDevotee() {
     const dayTag = future ? ' (upcoming)' : s.date === today ? ' (today)' : '';
     return `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(future && s.status === 'In Progress' ? 'Confirmed' : s.status)}</span>
       ${kv([['Date', dtf(s.date) + dayTag], ['Session time', rng(s.start, s.end)], ['Your approximate time', when], ['Now participating', turn], ['Your status', mine],
-        ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
+        ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : '']])}
       ${future ? '' : devProg(s)}
-      ${(mst === 'Scheduled' || mst === 'Now') && !done ? `<button class="bad" onclick="devNo('${s.id}')">Not Available</button>` : ''}
-      ${mst === 'Not Available' && !done ? `<button class="ok" onclick="devYes('${s.id}')">I am available</button>` : ''}</div>`;
+      ${mst === 'Scheduled' && !s.started && !done ? `<button class="bad" onclick="devNo('${s.id}')">Not Available</button>` : ''}
+      ${mst === 'Not Available' && !s.started && !done ? `<button class="ok" onclick="devYes('${s.id}')">I am available</button>` : ''}
+      ${s.started && !done && (mst === 'Scheduled' || mst === 'Not Available') ? '<p class="mut">The session has started, so your availability can no longer be changed.</p>' : ''}</div>`;
   }).join('') : '<div class="card">No session is scheduled for you right now. Please check again later.</div>';
 }
 
@@ -416,6 +443,17 @@ async function chPin() {
   if (p && await call('changePin', { newPin: p.trim() })) { cred.pin = p.trim(); try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} msg('PIN changed'); }
 }
 
+function vLinks() {
+  const yt0 = S.yt || { channel: '', key: false };
+  $('v').innerHTML = `<div class="card"><h3>YouTube (same for all sessions)</h3>
+    <label>YouTube channel link</label><input id="ytc" value="${esc(yt0.channel)}" placeholder="https://www.youtube.com/channel/UC...">
+    <button onclick="call('setLinks',{ytChannel:$('ytc').value.trim()}).then(ok=>ok&&msg('YouTube channel saved'))">Save channel</button>
+    <table class="kv"><tr><th>Finding the video by title</th><td>${yt0.key ? 'Ready' : 'Not set up yet'}</td></tr></table>
+    ${yt0.key ? '' : '<p class="mut">Without the setup, devotees see the channel\'s live stream. To pick the video by its title, add a YouTube API key in Apps Script (Project Settings, Script properties, name YOUTUBE_API_KEY).</p>'}
+    <p class="mut">Give each live video a title with the course and the dashakam number, for example "Sriman Narayaneeyam Dashakam 59".</p></div>
+  <div class="card"><h3>Zoom link of each course</h3>${S.courses.filter(c => c.active).map(c => `<label>${esc(c.name)}</label><input id="zl_${c.id}" value="${esc(c.zoom || '')}" placeholder="https://zoom.us/j/...">
+    <button onclick="call('setLinks',{courseId:'${c.id}',zoom:$('zl_${c.id}').value.trim()}).then(ok=>ok&&msg('Zoom link saved'))">Save</button>`).join('')}</div>`;
+}
 function vCourses() {
   $('v').innerHTML = `<div class="card"><h3>Add a course</h3><label>Course name</label><input id="cn">
   <button onclick="addC()">Add course</button></div>
@@ -428,9 +466,41 @@ async function addC() { if (await call('addCourse', { name: $('cn').value.trim()
 try { const c = sessionStorage.getItem('c'); if (c) { cred = JSON.parse(c); call('data').then(ok => { if (!ok) { cred = null; render(); } }); } } catch (e) {}
 render();
 
-// Volunteers and devotees see live changes: refresh quietly every 30 seconds
+// ---------- live YouTube video for devotees ----------
+let liveId = '', liveVid = '', liveAt = 0;
+const ytId = u => { const m = /(?:v=|youtu\.be\/|embed\/|live\/)([\w-]{11})/.exec(u || ''); return m ? m[1] : ''; };
+function showVideo(src, openUrl) {
+  if (liveVid === src) return;
+  liveVid = src;
+  const b = $('liveBox');
+  b.innerHTML = `<main><div class="card"><b>Live video</b><div class="vid"><iframe src="${src}" allow="accelerometer; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>${openUrl ? `<p style="margin:8px 0 0"><a href="${openUrl}" target="_blank" rel="noopener">Open in YouTube</a></p>` : ''}</div></main>`;
+  b.hidden = false;
+}
+async function syncLive() {
+  const b = $('liveBox');
+  if (!S || S.user.role !== 'Devotee') { b.hidden = true; return; }
+  const s = S.sessions.find(x => x.my && x.date === S.today && ['Confirmed', 'In Progress'].includes(x.status));
+  if (!s) { b.hidden = true; b.innerHTML = ''; liveVid = ''; liveId = ''; return; }
+  const own = ytId(s.youtube);
+  if (own) { liveId = s.id; showVideo('https://www.youtube.com/embed/' + own + '?rel=0', 'https://www.youtube.com/watch?v=' + own); return; }
+  if (liveId === s.id && liveVid) { b.hidden = false; return; }
+  if (Date.now() - liveAt < 120000 && liveId === s.id) return;   // ask again after two minutes
+  liveAt = Date.now(); liveId = s.id;
+  try {
+    const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'live', id: s.id }, cred)) });
+    const j = await r.json(), l = j.live || {};
+    if (l.videoId) showVideo('https://www.youtube.com/embed/' + l.videoId + '?rel=0', 'https://www.youtube.com/watch?v=' + l.videoId);
+    else if (l.state === 'channel' && l.channel) showVideo('https://www.youtube.com/embed/live_stream?channel=' + l.channel, 'https://www.youtube.com/channel/' + l.channel + '/live');
+    else b.hidden = true;
+  } catch (e) { b.hidden = true; }
+}
+
+// Volunteers refresh every 30 seconds and devotees every 90 seconds (this keeps the progress and times up to date)
+let pollAt = 0;
 setInterval(async () => {
-  if (!cred || !S || !['Devotee', 'Zoom Volunteer'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
+  if (!cred || !S || busy || !['Devotee', 'Zoom Volunteer'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
+  if (S.user.role === 'Devotee' && Date.now() - pollAt < 85000) return;
+  pollAt = Date.now();
   try {
     const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'data' }, cred)) });
     const j = await r.json();
