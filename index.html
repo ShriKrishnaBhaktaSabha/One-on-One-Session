@@ -458,7 +458,16 @@ function vCourses() {
   $('v').innerHTML = `<div class="card"><h3>Add a course</h3><label>Course name</label><input id="cn">
   <button onclick="addC()">Add course</button></div>
   ${S.courses.map(c => `<div class="card"><b>${esc(c.name)}</b> <span class="badge">${c.active ? 'Active' : 'Hidden'}</span><br>
-  <button class="ghost" onclick="call('toggleCourse',{courseId:'${c.id}'})">${c.active ? 'Hide course' : 'Show course'}</button></div>`).join('')}`;
+  <button class="ghost" onclick="call('toggleCourse',{courseId:'${c.id}'})">${c.active ? 'Hide course' : 'Show course'}</button></div>`).join('')}
+  <div class="card"><h3>Clear test data</h3>
+  <p class="mut">Deletes all sessions, devotee slots, confirmed times, mistakes and remarks. Users, courses, links and settings stay. Use this once the testing is over.</p>
+  <button class="bad" onclick="clearAll()">Clear test data</button></div>`;
+}
+function clearAll() {
+  if (!confirm('This deletes ALL sessions, devotee slots, confirmed times, mistakes and remarks. Users, courses, links and settings stay. Continue?')) return;
+  const w = prompt('Type DELETE (in capital letters) to confirm');
+  if (w !== 'DELETE') return msg('Nothing was deleted', 1);
+  call('clearData', { confirm: w });
 }
 async function addC() { if (await call('addCourse', { name: $('cn').value.trim() })) msg('Course added'); }
 
