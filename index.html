@@ -216,10 +216,10 @@ function freeGaps(s) {
   if (en - cur >= s.per) gaps.push([cur, en]);
   return gaps;
 }
-// suggested time: first free part of the session, or one extra hour after the last confirmed time
+// suggested time: one hour from the start of the first free part of the session, or one extra hour after the last confirmed time
 function defGap(s) {
   const g = freeGaps(s)[0];
-  if (g) return g;
+  if (g) return [g[0], Math.min(g[1], g[0] + 60)];   // suggest one hour from the start (or less if the free time is shorter)
   const from = Math.max(tmn(s.end), ...(s.taken || []).concat(s.mine || []).map(c => tmn(c.end)));
   return from < 1439 ? [from, Math.min(1439, from + 60)] : null;
 }
