@@ -32,6 +32,10 @@ nav button{margin:4px 0}
 #poptxt{font-size:20px;margin:0 0 6px}
 .tb{width:100%;border-collapse:collapse;margin-top:12px}.tb th,.tb td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}.tb th{color:var(--mut);font-size:16px}
 .vid{position:relative;width:100%;max-width:760px;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden}.vid iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#dlg{position:fixed;inset:0;background:rgba(23,33,59,.55);display:flex;align-items:center;justify-content:center;padding:16px;z-index:70}
+#dlg[hidden]{display:none}
+#dlgbox{background:#fff;border-radius:12px;padding:24px;max-width:440px;width:100%;text-align:center;border-top:8px solid var(--pri);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#dlgtxt{font-size:19px;margin:0 0 10px}
 #wait{position:fixed;inset:0;background:rgba(255,255,255,.55);display:flex;align-items:center;justify-content:center;z-index:60}
 #wait[hidden]{display:none}
 #waitbox{background:#fff;border:2px solid var(--pri);border-radius:12px;padding:18px 26px;text-align:center;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.25)}
@@ -45,6 +49,7 @@ a{color:var(--pri);font-weight:600}
 </head>
 <body>
 <div id="pop" role="alertdialog" aria-modal="true" aria-labelledby="poptxt" hidden><div id="popbox"><p id="poptxt"></p><button id="popok" onclick="closePop()">OK</button></div></div>
+<div id="dlg" hidden><div id="dlgbox"><p id="dlgtxt"></p><input id="dlgin" hidden autocomplete="off"><div><button id="dlgok">Yes</button><button class="ghost" id="dlgno">Cancel</button></div></div></div>
 <div id="wait" hidden><div id="waitbox"><div class="spin"></div>Please wait...</div></div>
 <div id="liveBox" hidden></div>
 <div id="app"></div>
@@ -63,7 +68,23 @@ function msg(t, bad) {
   $('pop').hidden = false; $('popok').focus();
 }
 function closePop() { $('pop').hidden = true; }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });
+// question box inside the app (instead of the browser pop-up that shows the website address as its title)
+function ask(text, o) {
+  o = o || {};
+  return new Promise(res => {
+    const d = $('dlg'), inp = $('dlgin');
+    $('dlgtxt').textContent = text;
+    inp.hidden = !o.input; inp.value = ''; inp.type = o.secret ? 'password' : 'text'; inp.inputMode = o.numeric ? 'numeric' : 'text'; inp.maxLength = o.max || 50;
+    $('dlgok').textContent = o.ok || 'Yes'; $('dlgno').textContent = 'Cancel';
+    d.hidden = false;
+    (o.input ? inp : $('dlgok')).focus();
+    const done = v => { d.hidden = true; $('dlgok').onclick = $('dlgno').onclick = inp.onkeydown = null; res(v); };
+    $('dlgok').onclick = () => done(o.input ? inp.value : true);
+    $('dlgno').onclick = () => done(o.input ? null : false);
+    inp.onkeydown = e => { if (e.key === 'Enter') done(inp.value); };
+  });
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closePop(); if (!$('dlg').hidden) $('dlgno').click(); } });
 function showWait(on) {
   clearTimeout(waitT);
   if (on) waitT = setTimeout(() => { $('wait').hidden = false; }, 120); else $('wait').hidden = true;
@@ -72,8 +93,24 @@ async function call(action, extra) {
   if (busy) return false;   // one click at a time: a second tap while the first is still working is ignored
   busy = true; showWait(true);
   try {
-    const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action }, cred, extra || {})) });
-    const j = await r.json();
+    const body = JSON.stringify(Object.assign({ action }, cred, extra || {}));
+    let r = await fetch(API, { method: 'POST', body });
+    let raw = await r.text();
+    if (action === 'slot' && !/^\s*[{\[]/.test(raw)) {   // a first request after a pause can get a plain page from Google: slot updates are safe to repeat once
+      await new Promise(x => setTimeout(x, 1500));
+      r = await fetch(API, { method: 'POST', body }); raw = await r.text();
+    }
+    let j;
+    try { j = JSON.parse(raw); }
+    catch (e0) {
+      // Google sent something that is not data (for example a plain page). Reload the current data so the screen shows the truth.
+      try {
+        const r2 = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'data' }, cred)) });
+        const j2 = JSON.parse(await r2.text());
+        if (j2.ok && j2.sessions) { S = j2; render(); }
+      } catch (e1) {}
+      throw new Error('Google did not answer clearly. The page has been refreshed. Please check whether your change was saved, and try again if it was not.');
+    }
     if (!j.ok) throw new Error(j.error);
     if (!j.sessions) throw new Error('The Google script is an older version. Please deploy the new Code.gs as a New version, then refresh this page.');
     S = j; render(); if (j.notice) msg(j.notice); return true;
@@ -152,6 +189,7 @@ function render() {
 
 const t12 = t => { if (!t) return ''; const p = String(t).split(':'), h = +p[0]; return ((h % 12) || 12) + ':' + p[1] + ' ' + (h < 12 ? 'AM' : 'PM'); };
 const rng = (a, b) => t12(a) + ' to ' + t12(b);
+const devCourses = u => String(u.course || '').split(/[;,]/).map(x => x.trim()).filter(Boolean);
 const dtf = d => { const p = String(d).split('-'); return new Date(+p[0], p[1] - 1, +p[2]).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
 const tmn = x => { const p = String(x).split(':'); return +p[0] * 60 + +p[1]; };
 const f24 = (h, m) => String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
@@ -174,6 +212,7 @@ function pv(id, lo, hi) {
 }
 const tin = (id, val, lo, hi) => `<input id="${id}" type="text" autocomplete="off" placeholder="for example 12:30 PM" value="${val ? t12(val) : ''}" oninput="pv('${id}','${lo || ''}','${hi || ''}')"><div class="mut" id="${id}_p"></div>`;
 
+const lessonWordC = c => /narayaneeyam/i.test(c) ? 'Dashakam' : /gita/i.test(c) ? 'Chapter' : 'Lesson';
 const lessonLabel = (c, n) => !n ? '' : (/narayaneeyam/i.test(c) ? 'Dashakam ' : /gita/i.test(c) ? 'Chapter ' : 'Lesson ') + n;
 const ttl2 = s => s.course + ' | ' + (/narayaneeyam/i.test(s.course) ? 'Dashakam' : /gita/i.test(s.course) ? 'Chapter' : 'Lesson') + ' ' + s.lesson + ' | One on one session';
 const ttl = s => s.course + (s.lesson ? ' - ' + lessonLabel(s.course, s.lesson) : '') + (s.parts > 1 && s.part ? ' - Part ' + s.part : '');
@@ -193,7 +232,7 @@ function vSessions() {
 // ---------- small building blocks ----------
 const kv = rows => `<table class="kv">${rows.filter(r => r[1] !== null && r[1] !== '').map(r => `<tr><th>${r[0]}</th><td>${r[1]}</td></tr>`).join('')}</table>`;
 const byStart = (a, b) => tmn(a.start) - tmn(b.start);
-const timesTable = (l0, cancel) => { const l = l0.slice().sort(byStart); return `<div style="overflow-x:auto"><table class="tb sm"><tr><th>From</th><th>To</th>${cancel ? '<th>Action</th>' : ''}</tr>${l.map(c => `<tr><td>${t12(c.start)}</td><td>${t12(c.end)}</td>${cancel ? `<td><button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Cancel</button></td>` : ''}</tr>`).join('')}</table></div>`; };
+const timesTable = (l0, cancel) => { const l = l0.slice().sort(byStart); return `<div style="overflow-x:auto"><table class="tb sm"><tr><th>From</th><th>To</th>${cancel ? '<th>Action</th>' : ''}</tr>${l.map(c => `<tr><td>${t12(c.start)}</td><td>${t12(c.end)}</td>${cancel ? `<td>${c.past ? '<span class="mut">Time is over</span>' : `<button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Cancel</button>`}</td>` : ''}</tr>`).join('')}</table></div>`; };
 function rollRanges(list) {
   const a = list.slice().sort((x, y) => x.order - y.order), out = [];
   let i = 0;
@@ -245,7 +284,7 @@ function coverIt(id) {
   if (!a || !b) return msg('Please type the start and end time, for example 12:30 PM', 1);
   call('claim', { id, start: a, end: b });
 }
-function relC(id) { if (confirm('Cancel this confirmed time?')) call('release', { coverId: id }).then(ok => ok && msg('The time is cancelled.')); }
+async function relC(id) { if (await ask('Cancel this confirmed time?')) { if (await call('release', { coverId: id })) msg('The time is cancelled.'); } }
 
 // ---------- My slots ----------
 function vMine() { return S.user.role === 'Teacher' ? vMineT() : vMineV(); }
@@ -256,7 +295,7 @@ function vMineT() {
   $('v').innerHTML = `<div class="card"><h3>My slots</h3><label for="mc">Course</label>
     <select id="mc" onchange="mineCourse=this.value;vMine()"><option value="">-- Select course --</option>${S.courses.filter(c => c.active).map(c => `<option ${c.name === mineCourse ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
     ${mineCourse ? (rc.length ? `<div style="overflow-x:auto"><table class="tb"><tr><th>Date</th><th>Lesson</th><th>Start Time</th><th>End Time</th><th>Action</th></tr>
-      ${rc.map(x => `<tr><td>${dtf(x.s.date)}</td><td>${esc(lessonLabel(x.s.course, x.s.lesson))}</td><td>${t12(x.c.start)}</td><td>${t12(x.c.end)}</td><td>${['Completed', 'Cancelled'].includes(x.s.status) ? ''
+      ${rc.map(x => `<tr><td>${dtf(x.s.date)}</td><td>${esc(lessonLabel(x.s.course, x.s.lesson))}</td><td>${t12(x.c.start)}</td><td>${t12(x.c.end)}</td><td>${['Completed', 'Cancelled'].includes(x.s.status) || x.c.past ? ''
         : `<button class="bad" style="margin:0;padding:8px 14px" onclick="relC('${x.c.id}')">Cancel</button>`}</td></tr>`).join('')}</table></div>`
       : '<p class="mut">You have not confirmed any time for this course.</p>') : ''}</div>
     ${mineCourse && rc.length ? `<div class="card"><h3>Mistakes and remarks</h3>${rc.map(x => marksPanel(x.s, x.c)).join('')}</div>` : ''}`;
@@ -342,13 +381,13 @@ function vAdmin() {
   const live = sorted.filter(s => s.status !== 'Cancelled'), canc = sorted.filter(s => s.status === 'Cancelled');
   $('v').innerHTML = live.map(card).join('') + (canc.length ? `<details class="card"><summary>Cancelled sessions (${canc.length})</summary>${canc.map(card).join('')}</details>` : '');
 }
-function sact(id, what, q) { if (confirm(q)) call('sessionAction', { id, do: what }).then(ok => ok && msg('Done.')); }
-function delS(id) {
+async function sact(id, what, q) { if (await ask(q)) { if (await call('sessionAction', { id, do: what })) msg('Done.'); } }
+async function delS(id) {
   const s = S.sessions.find(x => x.id == id);
   const started = (s.slots || []).some(x => ['Now', 'Done', 'Missed'].includes(x.status));
-  if (!confirm('Delete this session and all its devotee slots?')) return;
-  if (started && !confirm('This session has already started. Deleting it also removes the done slots, mistakes and remarks recorded in it. Delete anyway?')) return;
-  call('deleteSession', { id, force: started }).then(ok => ok && msg('Session deleted'));
+  if (!(await ask('Delete this session and all its devotee slots?', { ok: 'Delete' }))) return;
+  if (started && !(await ask('This session has already started. Deleting it also removes the done slots, mistakes and remarks recorded in it. Delete anyway?', { ok: 'Delete anyway' }))) return;
+  if (await call('deleteSession', { id, force: started })) msg('Session deleted');
 }
 function waS(id) {
   const s = S.sessions.find(x => x.id == id);
@@ -364,8 +403,8 @@ function copyTimes(id) {
 function vRequest() {
   $('v').innerHTML = `<div class="card" oninput="prevS()"><h3>Create a session</h3>
   <p class="mut">Type the start time and the minutes for each devotee. The end time is worked out for you. Every devotee of the course gets a slot. The first session is in roll number order. After that, devotees with the fewest mistakes come first. To split one dashakam into parts, fill the number of devotees for this part; the next part takes the rest.</p>
-  <label>Course</label><select id="rc" onchange="prevS()">${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
-  <label>Dashakam or chapter number (for example 59)</label><input id="rles" type="number" inputmode="numeric" min="1">
+  <label>Course</label><select id="rc" onchange="courseRules();prevS()">${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
+  <label id="rlab">Dashakam or chapter number</label><input id="rles" type="number" inputmode="numeric" min="1" step="1">
   <label>Date</label><input id="rdt" type="date">
   <label>Start time (IST)</label>${tin('rst', '')}
   <label>Minutes for each devotee</label><input id="rper" type="number" inputmode="numeric" min="1" max="240" placeholder="for example 10">
@@ -373,23 +412,33 @@ function vRequest() {
   <div id="rpv" class="mut" style="margin-top:10px"></div>
   <p class="mut">The Zoom link comes from the course and the YouTube channel is common to all sessions (see the Links tab).</p>
   <button onclick="reqS()">Create session</button></div>`;
+  courseRules();
   prevS();
+}
+// the number field follows the course chosen: Dashakam 1 to 100, Chapter 1 to 18 and so on
+function courseRules() {
+  const c = S.courses.find(x => x.name === $('rc').value);
+  if (!c) return;
+  $('rlab').textContent = lessonWordC(c.name) + ' number' + (c.lessons ? ' (1 to ' + c.lessons + ')' : '');
+  $('rles').max = c.lessons || '';
 }
 function prevS() {
   const c = $('rc').value, st = pt($('rst').value), per = +$('rper').value, cnt = +$('rcnt').value;
-  const tot = S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && (!u.course || u.course === c)).length;
+  const tot = S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && devCourses(u).includes(c)).length;
   let t = tot ? '' : 'No devotees found for this course.';
   if (tot && st && per > 0) { const e = tmn(st) + (cnt > 0 ? Math.min(cnt, tot) : tot) * per; t = 'The session will end at about ' + t12(f24(Math.floor(e / 60) % 24, e % 60)) + (e > 1439 ? ' (too late, past midnight)' : '') + '.'; }
   $('rpv').textContent = t;
 }
 async function reqS() {
   const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, count: $('rcnt').value, lesson: $('rles').value };
+  const cr = S.courses.find(c => c.name === x.course);
+  if (cr && cr.lessons && (+x.lesson > cr.lessons || +x.lesson < 1)) return msg(lessonWordC(cr.name) + ' number must be between 1 and ' + cr.lessons, 1);
   if (!x.course || !x.lesson || !x.date || !x.start || !x.per) return msg('Please fill the course, dashakam number, date, start time (with AM or PM, for example 9:00 AM) and minutes for each devotee', 1);
   if (await call('createSession', x)) { tab = 'sessions'; render(); }
 }
 
 // ---------- Devotee ----------
-function devNo(id) { if (confirm('Mark Not Available for this session?')) call('devSlot', { id, resp: 'No' }).then(ok => ok && msg('Noted. You are marked Not Available for this session.')); }
+async function devNo(id) { if (await ask('Mark Not Available for this session?')) { if (await call('devSlot', { id, resp: 'No' })) msg('Noted. You are marked Not Available for this session.'); } }
 function devYes(id) { call('devSlot', { id, resp: 'Yes' }).then(ok => ok && msg('Thank you. You are available again.')); }
 function devProg(s) {
   const pr = s.prog || [], by = st => pr.filter(x => x.status === st);
@@ -422,27 +471,32 @@ function vUsers() {
   <label>Name</label><input id="un"><label>Mobile number (for a Devotee, type the roll number)</label><input id="um" maxlength="15">
   <label>PIN (4 digits, not needed for Devotees)</label><input id="up" inputmode="numeric" maxlength="4">
   <label>Role</label><select id="ur">${roles.map(x => `<option>${x}</option>`).join('')}</select>
-  <label>Course (only for Devotees)</label><select id="uc"><option value="">All courses</option>${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
+  <label>Courses (for a Devotee, tick every course they have joined)</label>${S.courses.filter(c => c.active).map(c => `<label style="font-weight:400"><input type="checkbox" class="uc" value="${esc(c.name)}" style="width:auto;margin-right:8px">${esc(c.name)}</label>`).join('')}
   <button onclick="addU()">Add user</button></div>
   ${S.users.slice().sort((a, b) => (b.status === 'Pending') - (a.status === 'Pending')).map(u => `<div class="card"><b>${esc(u.name)}</b> <span class="badge">${esc(u.role)}</span> <span class="badge">${esc(u.status)}</span>
-  <div class="mut">${esc(u.mobile)}${u.course ? ' &middot; ' + esc(u.course) : ''}</div>
+  <div class="mut">${esc(u.mobile)}${u.role === 'Devotee' ? ' &middot; ' + (devCourses(u).length ? esc(devCourses(u).join(', ')) : 'No course yet') : ''}</div>
+  ${u.role === 'Devotee' ? `<details><summary>Courses of this devotee</summary>${S.courses.filter(c => c.active).map(c => `<label style="font-weight:400"><input type="checkbox" class="ce_${u.id}" value="${esc(c.name)}" style="width:auto;margin-right:8px" ${devCourses(u).includes(c.name) ? 'checked' : ''}>${esc(c.name)}</label>`).join('')}<button onclick="saveCourses('${u.id}')">Save courses</button></details>` : ''}
   ${u.status === 'Pending' ? `<button class="ok" onclick="call('reviewUser',{userId:'${u.id}',approve:true})">Approve</button><button class="bad" onclick="call('reviewUser',{userId:'${u.id}',approve:false})">Reject</button>` : ''}
   ${(sa || !['Admin', 'Super Admin'].includes(u.role)) && u.role !== 'Devotee' ? `<button class="ghost" onclick="rst('${u.id}')">Reset PIN</button>` : ''}
   ${sa && u.id !== S.user.id ? `<button class="ghost" onclick="call('setUserStatus',{userId:'${u.id}'})">${u.status == 'Active' ? 'Deactivate' : 'Activate'}</button>` : ''}
   ${(sa || !['Admin', 'Super Admin'].includes(u.role)) && u.id !== S.user.id ? `<button class="bad" onclick="delU('${u.id}')">Delete</button>` : ''}</div>`).join('')}`;
 }
-function delU(id) {
+async function delU(id) {
   const u = S.users.find(x => x.id === id);
-  if (u && confirm('Delete ' + u.name + ' permanently? This cannot be undone.')) call('deleteUser', { userId: id }).then(ok => ok && msg('User deleted'));
+  if (u && await ask('Delete ' + u.name + ' permanently? This cannot be undone.', { ok: 'Delete' })) { if (await call('deleteUser', { userId: id })) msg('User deleted'); }
+}
+async function saveCourses(id) {
+  const cs = Array.from(document.querySelectorAll('.ce_' + id + ':checked')).map(x => x.value);
+  if (await call('setCourses', { userId: id, courses: cs })) msg('Courses saved');
 }
 async function addU() {
-  if (await call('addUser', { name: $('un').value.trim(), newMobile: $('um').value.trim(), newPin: $('up').value.trim(), role: $('ur').value, course: $('uc').value })) msg('User added');
+  if (await call('addUser', { name: $('un').value.trim(), newMobile: $('um').value.trim(), newPin: $('up').value.trim(), role: $('ur').value, courses: Array.from(document.querySelectorAll('.uc:checked')).map(x => x.value) })) msg('User added');
 }
 async function rst(userId) {
-  const p = prompt('Enter the new 4-digit PIN'); if (p && await call('resetPin', { userId, newPin: p.trim() })) msg('PIN changed');
+  const p = await ask('Enter the new 4-digit PIN', { input: true, numeric: true, max: 4, ok: 'Save' }); if (p && await call('resetPin', { userId, newPin: p.trim() })) msg('PIN changed');
 }
 async function chPin() {
-  const p = prompt('Enter your new 4-digit PIN');
+  const p = await ask('Enter your new 4-digit PIN', { input: true, numeric: true, secret: true, max: 4, ok: 'Save' });
   if (p && await call('changePin', { newPin: p.trim() })) { cred.pin = p.trim(); try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} msg('PIN changed'); }
 }
 
@@ -454,8 +508,10 @@ function vLinks() {
     <table class="kv"><tr><th>Finding the video by title</th><td>${yt0.key ? 'Ready' : 'Not set up yet'}</td></tr></table>
     ${yt0.key ? '' : '<p class="mut">Without the setup, devotees see the channel\'s live stream. To pick the video by its title, add a YouTube API key in Apps Script (Project Settings, Script properties, name YOUTUBE_API_KEY).</p>'}
     <p class="mut">The app finds each session's video by its title. Start the title like this: Sriman Narayaneeyam | Dashakam 59 | One on one session (the dashakam number changes for every session).</p></div>
-  <div class="card"><h3>Zoom link of each course</h3>${S.courses.filter(c => c.active).map(c => `<label>${esc(c.name)}</label><input id="zl_${c.id}" value="${esc(c.zoom || '')}" placeholder="https://zoom.us/j/...">
-    <button onclick="call('setLinks',{courseId:'${c.id}',zoom:$('zl_${c.id}').value.trim()}).then(ok=>ok&&msg('Zoom link saved'))">Save</button>`).join('')}</div>`;
+  <div class="card"><h3>Courses: Zoom link and number of ${'dashakams or chapters'}</h3>${S.courses.filter(c => c.active).map(c => `<div style="border-top:1px solid var(--line);margin-top:10px"><b>${esc(c.name)}</b>
+    <label>Zoom link</label><input id="zl_${c.id}" value="${esc(c.zoom || '')}" placeholder="https://zoom.us/j/...">
+    <label>Highest ${lessonWordC(c.name).toLowerCase()} number (for example 100)</label><input id="ln_${c.id}" type="number" inputmode="numeric" min="1" value="${c.lessons || ''}">
+    <button onclick="call('setLinks',{courseId:'${c.id}',zoom:$('zl_${c.id}').value.trim(),lessons:$('ln_${c.id}').value.trim()}).then(ok=>ok&&msg('Saved'))">Save</button></div>`).join('')}</div>`;
 }
 function vCourses() {
   $('v').innerHTML = `<div class="card"><h3>Add a course</h3><label>Course name</label><input id="cn">
@@ -466,9 +522,9 @@ function vCourses() {
   <p class="mut">Deletes all sessions, devotee slots, confirmed times, mistakes and remarks. Users, courses, links and settings stay. Use this once the testing is over.</p>
   <button class="bad" onclick="clearAll()">Clear test data</button></div>`;
 }
-function clearAll() {
-  if (!confirm('This deletes ALL sessions, devotee slots, confirmed times, mistakes and remarks. Users, courses, links and settings stay. Continue?')) return;
-  const w = prompt('Type DELETE (in capital letters) to confirm');
+async function clearAll() {
+  if (!(await ask('This deletes ALL sessions, devotee slots, confirmed times, mistakes and remarks. Users, courses, links and settings stay. Continue?', { ok: 'Continue' }))) return;
+  const w = await ask('Type DELETE (in capital letters) to confirm', { input: true, ok: 'Clear' });
   if (w !== 'DELETE') return msg('Nothing was deleted', 1);
   call('clearData', { confirm: w });
 }
