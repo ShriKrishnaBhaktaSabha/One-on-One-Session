@@ -214,8 +214,8 @@ const tin = (id, val, lo, hi) => `<input id="${id}" type="text" autocomplete="of
 
 const lessonWordC = c => /narayaneeyam/i.test(c) ? 'Dashakam' : /gita/i.test(c) ? 'Chapter' : 'Lesson';
 const lessonLabel = (c, n) => !n ? '' : (/narayaneeyam/i.test(c) ? 'Dashakam ' : /gita/i.test(c) ? 'Chapter ' : 'Lesson ') + n;
-const ttl2 = s => s.course + ' | ' + (/narayaneeyam/i.test(s.course) ? 'Dashakam' : /gita/i.test(s.course) ? 'Chapter' : 'Lesson') + ' ' + s.lesson + ' | One on one session';
-const ttl = s => s.course + (s.lesson ? ' - ' + lessonLabel(s.course, s.lesson) : '') + (s.parts > 1 && s.part ? ' - Part ' + s.part : '');
+const ttl2 = s => s.course + ' | ' + (/narayaneeyam/i.test(s.course) ? 'Dashakam' : /gita/i.test(s.course) ? 'Chapter' : 'Lesson') + ' ' + s.lesson + ' | ' + (s.type || 'One on one session');
+const ttl = s => s.course + (s.lesson ? ' - ' + lessonLabel(s.course, s.lesson) : '') + (s.type && s.type !== 'One on one session' ? ' - ' + s.type : '') + (s.parts > 1 && s.part ? ' - Part ' + s.part : '');
 const SLL = { 'Scheduled': 'Waiting', 'Now': 'Now', 'Done': 'Done', 'Missed': 'Missed the slot', 'Not Available': 'Not available' };
 const stl = s => s.status === 'Awaiting Confirmation' ? (!s.tc && !s.vc ? 'Waiting for Teacher and Volunteer' : !s.tc ? 'Waiting for Teacher' : !s.vc ? 'Waiting for Volunteer' : 'Waiting for matching times') : s.status;
 const byDate = (x, y) => (String(x.date) + String(x.start)).localeCompare(String(y.date) + String(y.start));
@@ -354,7 +354,7 @@ function setSlot(id, st) { call('slot', { slotId: id, status: st }); }
 // ---------- Admin ----------
 function covTable(s, rn, label) {
   const l = (s.covers || []).filter(c => c.role === rn).sort((a, b) => a.start.localeCompare(b.start));
-  return `<b>${label}</b>` + (l.length ? `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Name</th><th>From</th><th>To</th><th>Action</th></tr>${l.map(c => `<tr><td>${esc(c.name)}</td><td>${t12(c.start)}</td><td>${t12(c.end)}</td><td><button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Remove</button></td></tr>`).join('')}</table></div>` : '<p class="mut" style="margin:4px 0 10px">Not yet confirmed</p>');
+  return `<b>${label}</b>` + (l.length ? `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Name</th><th>From</th><th>To</th><th>Action</th></tr>${l.map(c => `<tr><td>${esc(c.name)}</td><td>${t12(c.start)}</td><td>${t12(c.end)}</td><td>${['Completed', 'Cancelled'].includes(s.status) ? '' : `<button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Remove</button>`}</td></tr>`).join('')}</table></div>` : '<p class="mut" style="margin:4px 0 10px">Not yet confirmed</p>');
 }
 function vAdmin() {
   if (!S.sessions.length) { $('v').innerHTML = '<div class="card">No sessions yet. Use "Create session".</div>'; return; }
@@ -372,6 +372,10 @@ function vAdmin() {
       <button onclick="call('setYoutube',{id:'${s.id}',youtube:$('y_${s.id}').value.trim()}).then(ok=>ok&&msg('YouTube link saved'))">Save YouTube link</button>
       <button class="ghost" onclick="call('findYoutube',{id:'${s.id}'})">Find link from YouTube</button>
       <p class="mut" style="margin:6px 0">The video title should start with: ${esc(ttl2(s))}</p><br>
+      ${['Completed', 'Cancelled'].includes(s.status) ? '' : `<label>Minutes for each devotee</label><input id="pe_${s.id}" type="number" inputmode="numeric" min="1" max="240" value="${s.per}">
+        <button onclick="call('setPer',{id:'${s.id}',per:$('pe_${s.id}').value})">Save minutes</button>
+        <label>Add a devotee to this session</label><select id="ad_${s.id}"><option value="">-- Select devotee --</option>${S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && devCourses(u).includes(s.course) && !(s.slots || []).some(x => x.roll === u.mobile)).map(u => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.mobile)})</option>`).join('')}</select>
+        <button onclick="addDev('${s.id}')">Add devotee</button><br>`}
       <button class="ghost" onclick="copyTimes('${s.id}')">Copy devotee timings</button>
       <button class="ghost" onclick="waS('${s.id}')">Share on WhatsApp</button>
       <button class="bad" onclick="delS('${s.id}')">Delete session</button></details>
@@ -389,6 +393,11 @@ async function delS(id) {
   if (started && !(await ask('This session has already started. Deleting it also removes the done slots, mistakes and remarks recorded in it. Delete anyway?', { ok: 'Delete anyway' }))) return;
   if (await call('deleteSession', { id, force: started })) msg('Session deleted');
 }
+function addDev(id) {
+  const v = $('ad_' + id).value;
+  if (!v) return msg('Please select a devotee', 1);
+  call('addDevotee', { id, userId: v });
+}
 function waS(id) {
   const s = S.sessions.find(x => x.id == id);
   const t = `Hari Om\nOne on One Session\nCourse: ${ttl(s)}\nDate: ${dtf(s.date)}\nTime: ${rng(s.start, s.end)} IST\nTeachers and Zoom Volunteers, please open the app and confirm the time you are available.`;
@@ -404,6 +413,7 @@ function vRequest() {
   $('v').innerHTML = `<div class="card" oninput="prevS()"><h3>Create a session</h3>
   <p class="mut">Type the start time and the minutes for each devotee. The end time is worked out for you. Every devotee of the course gets a slot. The first session is in roll number order. After that, devotees with the fewest mistakes come first. To split one dashakam into parts, fill the number of devotees for this part; the next part takes the rest.</p>
   <label>Course</label><select id="rc" onchange="courseRules();prevS()">${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
+  <label>Session type</label><select id="rtype">${(S.types || ['One on one session']).map(x => `<option>${esc(x)}</option>`).join('')}</select>
   <label id="rlab">Dashakam or chapter number</label><input id="rles" type="number" inputmode="numeric" min="1" step="1">
   <label>Date</label><input id="rdt" type="date">
   <label>Start time (IST)</label>${tin('rst', '')}
@@ -430,7 +440,7 @@ function prevS() {
   $('rpv').textContent = t;
 }
 async function reqS() {
-  const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, count: $('rcnt').value, lesson: $('rles').value };
+  const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, count: $('rcnt').value, lesson: $('rles').value, type: $('rtype').value };
   const cr = S.courses.find(c => c.name === x.course);
   if (cr && cr.lessons && (+x.lesson > cr.lessons || +x.lesson < 1)) return msg(lessonWordC(cr.name) + ' number must be between 1 and ' + cr.lessons, 1);
   if (!x.course || !x.lesson || !x.date || !x.start || !x.per) return msg('Please fill the course, dashakam number, date, start time (with AM or PM, for example 9:00 AM) and minutes for each devotee', 1);
@@ -508,6 +518,10 @@ function vLinks() {
     <table class="kv"><tr><th>Finding the video by title</th><td>${yt0.key ? 'Ready' : 'Not set up yet'}</td></tr></table>
     ${yt0.key ? '' : '<p class="mut">Without the setup, devotees see the channel\'s live stream. To pick the video by its title, add a YouTube API key in Apps Script (Project Settings, Script properties, name YOUTUBE_API_KEY).</p>'}
     <p class="mut">The app finds each session's video by its title. Start the title like this: Sriman Narayaneeyam | Dashakam 59 | One on one session (the dashakam number changes for every session).</p></div>
+  <div class="card"><h3>Session types</h3>
+    <label>Kinds of session for one dashakam or chapter, separated by commas</label><input id="stp" value="${esc((S.types || ['One on one session']).join(', '))}" placeholder="One on one session">
+    <button onclick="call('setLinks',{types:$('stp').value.trim()}).then(ok=>ok&&msg('Saved'))">Save session types</button>
+    <p class="mut">The first one is chosen by default. Each kind of session can have its own session for the same dashakam, with every devotee again.</p></div>
   <div class="card"><h3>Courses: Zoom link and number of ${'dashakams or chapters'}</h3>${S.courses.filter(c => c.active).map(c => `<div style="border-top:1px solid var(--line);margin-top:10px"><b>${esc(c.name)}</b>
     <label>Zoom link</label><input id="zl_${c.id}" value="${esc(c.zoom || '')}" placeholder="https://zoom.us/j/...">
     <label>Highest ${lessonWordC(c.name).toLowerCase()} number (for example 100)</label><input id="ln_${c.id}" type="number" inputmode="numeric" min="1" value="${c.lessons || ''}">
