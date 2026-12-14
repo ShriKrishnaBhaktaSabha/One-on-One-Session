@@ -90,9 +90,9 @@ function showWait(on) {
   clearTimeout(waitT);
   if (on) waitT = setTimeout(() => { $('wait').hidden = false; }, 120); else $('wait').hidden = true;
 }
-async function call(action, extra) {
+async function call(action, extra, quiet) {
   if (busy) return false;   // one click at a time: a second tap while the first is still working is ignored
-  busy = true; showWait(true);
+  busy = true; if (!quiet) showWait(true);
   try {
     const body = JSON.stringify(Object.assign({ action }, cred, extra || {}));
     let r = await fetch(API, { method: 'POST', body });
@@ -114,7 +114,8 @@ async function call(action, extra) {
     }
     if (!j.ok) throw new Error(j.error);
     if (!j.sessions) throw new Error('The Google script is an older version. Please deploy the new Code.gs as a New version, then refresh this page.');
-    S = j; render(); if (j.notice) msg(j.notice); return true;
+    if (!(quiet && slotPending > 1)) { S = j; render(); }   // while more taps are waiting, the screen keeps the latest tap
+    if (j.notice) msg(j.notice); return true;
   } catch (e) {
     const m = e.message || 'Network problem. Please try again.';
     msg(/^Unknown action/.test(m) ? 'The Google script is an older version and does not know this button yet. Please deploy the newest Code.gs as a New version (Deploy, Manage deployments, Edit, New version, Deploy), then refresh this page.' : m, 1);
@@ -350,7 +351,34 @@ function cons(s) {
     <h3 style="margin-top:14px">Next 10</h3>${nx.length ? slotTable(nx) : '<p class="mut">' + (isAd() ? 'No more devotees waiting.' : 'No more devotees waiting in your confirmed time.') + '</p>'}
     <details><summary>All devotees</summary>${slotTable(sl)}</details>`;
 }
-function setSlot(id, st) { call('slot', { slotId: id, status: st }); }
+let slotPending = 0, slotQ = Promise.resolve();
+// the change shows on the screen at once; the Google Sheet is updated in the background, one change after another
+function optSlot(id, st) {
+  for (const s of S.sessions) {
+    const sl = s.slots || [], m = sl.find(l => l.id === id);
+    if (!m) continue;
+    const wasNow = m.status === 'Now';
+    const put = (l, v) => { l.status = v; const t = (s.tslots || []).find(z => z.id === l.id); if (t) t.status = v; };
+    if (st === 'Now') sl.filter(l => l.status === 'Now' && l.id !== id).forEach(l => put(l, 'Done'));
+    put(m, st);
+    if (['Done', 'Missed'].includes(st) && wasNow) { const nx = sl.filter(l => l.status === 'Scheduled').sort((a, b) => a.order - b.order)[0]; if (nx) put(nx, 'Now'); }
+    const nw = sl.find(l => l.status === 'Now');
+    s.now = nw ? nw.roll : ''; s.done = sl.filter(l => l.status === 'Done').length;
+    if (s.status === 'Confirmed' && nw) s.status = 'In Progress';
+    if (!sl.some(l => ['Scheduled', 'Now'].includes(l.status))) s.status = 'Completed';
+    return;
+  }
+}
+function setSlot(id, st) {
+  optSlot(id, st); render();
+  slotPending++;
+  slotQ = slotQ.then(async () => {
+    while (busy) await new Promise(r => setTimeout(r, 100));
+    const ok = await call('slot', { slotId: id, status: st }, true);
+    slotPending = Math.max(0, slotPending - 1);
+    if (!ok) { slotPending = 0; while (busy) await new Promise(r => setTimeout(r, 100)); await call('data'); }   // something was refused: show the real state
+  });
+}
 
 // ---------- Admin ----------
 function covTable(s, rn, label) {
@@ -638,13 +666,16 @@ async function syncLive() {
 // Volunteers refresh every 30 seconds and devotees every 90 seconds (this keeps the progress and times up to date)
 let pollAt = 0;
 setInterval(async () => {
-  if (!cred || !S || busy || !['Devotee', 'Zoom Volunteer'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
+  if (!cred || !S || busy || slotPending > 0 || !['Devotee', 'Zoom Volunteer'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
   if (S.user.role === 'Devotee' && Date.now() - pollAt < 85000) return;
   pollAt = Date.now();
   try {
-    const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'data' }, cred)) });
+    const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'poll', ver: S.ver || '' }, cred)) });
     const j = await r.json();
+    if (j.same) return;   // nothing changed since the last time: nothing to draw
+    if (slotPending > 0) return;
     if (j.ok && j.sessions && JSON.stringify(j.sessions) !== JSON.stringify(S.sessions)) { S = j; render(); }
+    else if (j.ok && j.ver) S.ver = j.ver;
   } catch (e) {}
 }, 30000);
 </script>
