@@ -432,6 +432,16 @@ function courseRules() {
   if (!c) return;
   $('rlab').textContent = lessonWordC(c.name) + ' number' + (c.lessons ? ' (1 to ' + c.lessons + ')' : '');
   $('rles').max = c.lessons || '';
+  // fill the form from the latest session of this course: next number, same minutes, same start time, same type, one week later
+  const last = S.sessions.filter(s => s.course === c.name && s.status !== 'Cancelled').sort(byDate).pop();
+  if (last) {
+    const nx = (+last.lesson || 0) + 1;
+    $('rles').value = !c.lessons || nx <= c.lessons ? nx : '';
+    $('rper').value = last.per; $('rst').value = t12(last.start); pv('rst', '', '');
+    const p = String(last.date).split('-'), dd = new Date(+p[0], p[1] - 1, +p[2] + 7);
+    $('rdt').value = dd.getFullYear() + '-' + String(dd.getMonth() + 1).padStart(2, '0') + '-' + String(dd.getDate()).padStart(2, '0');
+    if (last.type) $('rtype').value = last.type;
+  }
 }
 function prevS() {
   const c = $('rc').value, st = pt($('rst').value), per = +$('rper').value, cnt = +$('rcnt').value;
