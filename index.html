@@ -373,7 +373,9 @@ function vAdmin() {
       <button onclick="call('setYoutube',{id:'${s.id}',youtube:$('y_${s.id}').value.trim()}).then(ok=>ok&&msg('YouTube link saved'))">Save YouTube link</button>
       <button class="ghost" onclick="call('findYoutube',{id:'${s.id}'})">Find link from YouTube</button>
       <p class="mut" style="margin:6px 0">The video title should start with: ${esc(ttl2(s))}</p><br>
-      ${['Completed', 'Cancelled'].includes(s.status) ? '' : `<label>Minutes for each devotee</label><input id="pe_${s.id}" type="number" inputmode="numeric" min="1" max="240" value="${s.per}">
+      ${['Completed', 'Cancelled'].includes(s.status) ? '' : `${s.started ? '' : `<label>Change the date and start time (the end time follows)</label><input id="sd_${s.id}" type="date" value="${esc(s.date)}">
+        ${tin('st_' + s.id, s.start)}
+        <button onclick="chTime('${s.id}')">Save date and start time</button><br>`}<label>Minutes for each devotee</label><input id="pe_${s.id}" type="number" inputmode="numeric" min="1" max="240" value="${s.per}">
         <button onclick="call('setPer',{id:'${s.id}',per:$('pe_${s.id}').value})">Save minutes</button>
         <label>Add a devotee to this session</label><select id="ad_${s.id}"><option value="">-- Select devotee --</option>${S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && devCourses(u).includes(s.course) && !(s.slots || []).some(x => x.roll === u.mobile)).map(u => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.mobile)})</option>`).join('')}</select>
         <button onclick="addDev('${s.id}')">Add devotee</button><br>`}
@@ -385,6 +387,13 @@ function vAdmin() {
   const sorted = S.sessions.slice().sort((x, y) => byDate(y, x));
   const live = sorted.filter(s => s.status !== 'Cancelled'), canc = sorted.filter(s => s.status === 'Cancelled');
   $('v').innerHTML = live.map(card).join('') + (canc.length ? `<details class="card"><summary>Cancelled sessions (${canc.length})</summary>${canc.map(card).join('')}</details>` : '');
+}
+async function chTime(id) {
+  const st = pt($('st_' + id).value), dt = $('sd_' + id).value;
+  if (!st) return msg('Please type the start time with AM or PM, for example 6:30 PM', 1);
+  if (!dt) return msg('Please choose the date', 1);
+  if (!(await ask('Move this session to ' + dtf(dt) + ' at ' + t12(st) + '? The times of the teachers, volunteers and devotees move by the same amount, so nobody needs to confirm again. Please tell them about the new time.', { ok: 'Move' }))) return;
+  await call('setTime', { id, start: st, date: dt });
 }
 async function sact(id, what, q) { if (await ask(q)) { if (await call('sessionAction', { id, do: what })) msg('Done.'); } }
 async function delS(id) {
