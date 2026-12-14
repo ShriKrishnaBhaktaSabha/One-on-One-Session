@@ -14,7 +14,8 @@ main{max-width:760px;margin:0 auto;padding:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
 label{display:block;font-weight:600;margin-top:12px}
 input,select{width:100%;font:inherit;padding:12px;border:2px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
-input:focus,select:focus,button:focus-visible{outline:3px solid var(--gold);outline-offset:1px}
+textarea{width:100%;font:inherit;padding:12px;border:2px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);min-height:120px}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid var(--gold);outline-offset:1px}
 button{font:inherit;font-weight:600;padding:12px 18px;border:2px solid var(--pri);border-radius:8px;background:var(--pri);color:#fff;margin:10px 8px 0 0;cursor:pointer}
 button.ghost{background:#fff;color:var(--pri)}
 header button.ghost{margin:0 0 0 8px;padding:8px 14px}
@@ -522,10 +523,34 @@ function vLinks() {
     <label>Kinds of session for one dashakam or chapter, separated by commas</label><input id="stp" value="${esc((S.types || ['One on one session']).join(', '))}" placeholder="One on one session">
     <button onclick="call('setLinks',{types:$('stp').value.trim()}).then(ok=>ok&&msg('Saved'))">Save session types</button>
     <p class="mut">The first one is chosen by default. Each kind of session can have its own session for the same dashakam, with every devotee again.</p></div>
+  <div class="card"><h3>Starting order of devotees</h3>
+    <p class="mut">Optional. Type the roll numbers in the order you want for one dashakam or chapter, separated by spaces, commas or new lines. They come first in this order. All other devotees follow by fewest mistakes. Leave empty and save to remove.</p>
+    <label>Course</label><select id="oc" onchange="ordFill()">${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
+    <label>Dashakam or chapter number</label><input id="on" type="number" inputmode="numeric" min="1" oninput="ordFill()">
+    <label>Roll numbers in order</label><textarea id="orl" placeholder="SN0194 SN0217 SN0185 ..."></textarea>
+    <div class="mut" id="ocnt"></div>
+    <button onclick="saveOrd()">Save order</button>
+    ${(S.orders || []).length ? `<details><summary>Saved orders (${S.orders.length})</summary><table class="tb sm"><tr><th>Course</th><th>Number</th><th>Rolls</th><th></th></tr>${S.orders.map((o, i) => `<tr><td>${esc(o.course)}</td><td>${o.lesson}</td><td>${o.rolls.split(' ').length}</td><td><button class="ghost" style="margin:0;padding:6px 12px" onclick="editOrd(${i})">Edit</button></td></tr>`).join('')}</table></details>` : ''}</div>
   <div class="card"><h3>Courses: Zoom link and number of ${'dashakams or chapters'}</h3>${S.courses.filter(c => c.active).map(c => `<div style="border-top:1px solid var(--line);margin-top:10px"><b>${esc(c.name)}</b>
     <label>Zoom link</label><input id="zl_${c.id}" value="${esc(c.zoom || '')}" placeholder="https://zoom.us/j/...">
     <label>Highest ${lessonWordC(c.name).toLowerCase()} number (for example 100)</label><input id="ln_${c.id}" type="number" inputmode="numeric" min="1" value="${c.lessons || ''}">
     <button onclick="call('setLinks',{courseId:'${c.id}',zoom:$('zl_${c.id}').value.trim(),lessons:$('ln_${c.id}').value.trim()}).then(ok=>ok&&msg('Saved'))">Save</button></div>`).join('')}</div>`;
+}
+function ordFill() {
+  const c = $('oc').value, n = +$('on').value;
+  const o = (S.orders || []).find(x => x.course === c && x.lesson === n);
+  $('orl').value = o ? o.rolls : '';
+  $('ocnt').textContent = o ? o.rolls.split(' ').length + ' roll numbers saved' : (n ? 'No order saved for this number' : '');
+}
+function editOrd(i) {
+  const o = S.orders[i];
+  $('oc').value = o.course; $('on').value = o.lesson; ordFill();
+  $('orl').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function saveOrd() {
+  const x = { course: $('oc').value, lesson: $('on').value, rolls: $('orl').value };
+  if (!x.lesson) return msg('Please type the dashakam or chapter number', 1);
+  await call('setOrder', x);
 }
 function vCourses() {
   $('v').innerHTML = `<div class="card"><h3>Add a course</h3><label>Course name</label><input id="cn">
