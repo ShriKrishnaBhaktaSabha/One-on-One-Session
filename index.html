@@ -409,7 +409,8 @@ function vAdmin() {
         <button onclick="call('setPer',{id:'${s.id}',per:$('pe_${s.id}').value})">Save minutes</button>
         <label>Add a devotee to this session</label><select id="ad_${s.id}"><option value="">-- Select devotee --</option>${S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && devCourses(u).includes(s.course) && !(s.slots || []).some(x => x.roll === u.mobile)).map(u => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.mobile)})</option>`).join('')}</select>
         <button onclick="addDev('${s.id}')">Add devotee</button>
-        ${missingDev(s).length ? `<button class="ghost" onclick="addAll('${s.id}')">Add all missing devotees (${missingDev(s).length})</button>` : ''}<br>`}
+        ${missingDev(s).length ? `<button class="ghost" onclick="addAll('${s.id}')">Add all missing devotees (${missingDev(s).length})</button>` : ''}
+        ${inactiveSlots(s).length ? `<button class="ghost" onclick="dropInact('${s.id}')">Cancel slots of inactive devotees (${inactiveSlots(s).length})</button>` : ''}<br>`}
       <button class="ghost" onclick="copyTimes('${s.id}')">Copy devotee timings</button>
       <button class="ghost" onclick="waS('${s.id}')">Share on WhatsApp</button>
       <button class="bad" onclick="delS('${s.id}')">Delete session</button></details>
@@ -441,6 +442,11 @@ async function delS(id) {
   if (await call('deleteSession', { id, force: started })) msg('Session deleted');
 }
 const missingDev = s => S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && devCourses(u).includes(s.course) && !(s.slots || []).some(x => x.roll === u.mobile));
+const inactiveSlots = s => { const off = {}; S.users.forEach(u => { if (u.role === 'Devotee' && u.status !== 'Active') off[u.mobile] = 1; }); return (s.slots || []).filter(x => x.status === 'Scheduled' && off[x.roll]); };
+async function dropInact(id) {
+  const s = S.sessions.find(x => x.id == id), n = inactiveSlots(s).length;
+  if (await ask('Cancel the slots of ' + n + ' inactive devotees in this session? They are marked Not Available and the other devotees move up.', { ok: 'Cancel slots' })) await call('dropInactive', { id });
+}
 async function addAll(id) {
   const s = S.sessions.find(x => x.id == id), n = missingDev(s).length;
   if (await ask('Add all ' + n + ' devotees who have this course but no slot yet, at the end of this session?', { ok: 'Add all' })) await call('addMissing', { id });
