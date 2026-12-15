@@ -60,7 +60,7 @@ const API = 'https://script.google.com/macros/s/AKfycbz8V6ehBJkwTXLtDIBFlxBJJGVP
 
 const DUR = [15, 20, 30, 45, 60, 75, 90, 120];
 const ROLES = ['Teacher', 'Zoom Volunteer', 'Devotee'];
-let busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
+let chooseView = null, busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -120,6 +120,7 @@ async function call(action, extra, quiet) {
       throw new Error('Google did not answer clearly. The page has been refreshed. Please check whether your change was saved, and try again if it was not.');
     }
     if (!j.ok) throw new Error(j.error);
+    if (j.choose) { chooseView = j.choose; render(); return false; }   // this person has several roles: ask which one to use
     if (!j.sessions) throw new Error('The Google script is an older version. Please deploy the new Code.gs as a New version, then refresh this page.');
     if (!(quiet && slotPending > 1)) keepInputs(() => { S = j; render(); });   // while more taps are waiting, the screen keeps the latest tap
     if (j.notice) msg(j.notice); return true;
@@ -149,9 +150,17 @@ async function loginRoll() {
 async function login() {
   cred = { mobile: $('m').value.trim(), pin: $('p').value.trim() };
   if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
-  else cred = null;
+  else if (!chooseView) cred = null;
 }
-function logout() { cred = null; S = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = ''; try { sessionStorage.clear(); } catch (e) {} render(); }
+// a person with several roles chooses the role to use (also later, with the Switch role button)
+function switchRole() { chooseView = (S.roles || []).slice(); render(); }
+async function pickRole(r) {
+  const prev = cred.as, had = S;
+  cred.as = r; chooseView = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = '';
+  if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
+  else { cred.as = prev; if (!had) cred = null; render(); }
+}
+function logout() { chooseView = null; cred = null; S = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = ''; try { sessionStorage.clear(); } catch (e) {} render(); }
 const isAd = () => S.user.role === 'Super Admin' || S.user.role === 'Admin';
 const opts = (role, blank) => (blank ? '<option value="">-- Select --</option>' : '') +
   S.users.filter(u => u.role === role && u.status === 'Active').map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
@@ -159,6 +168,12 @@ const durOpts = sel => DUR.map(x => `<option value="${x}" ${x == sel ? 'selected
 
 function render() {
   const a = $('app');
+  if (chooseView) {
+    a.innerHTML = `<main><div class="card"><h2>Continue as</h2><p class="mut">You have more than one role. Choose the one you want to use now. You can change it later with the Switch role button.</p>
+      ${chooseView.map(r => `<button onclick="pickRole('${esc(r)}')">${esc(r)}</button>`).join('')}
+      ${S ? '<button class="ghost" onclick="chooseView=null;render()">Cancel</button>' : '<button class="ghost" onclick="chooseView=null;cred=null;render()">Back</button>'}</div></main>`;
+    return;
+  }
   if (!S) {
     if (regView) {
       a.innerHTML = `<main><div class="card"><h2>Register</h2><p class="mut">For Teachers and Zoom Volunteers. Choose your own 4-digit PIN.</p>
@@ -190,7 +205,7 @@ function render() {
   if (r === 'Super Admin') tabs.push(['courses', 'Courses']);
   if (!tabs.some(t => t[0] === tab)) tab = 'sessions';
   a.innerHTML = `<header><b>${esc(S.user.name)} (${esc(r)})</b><span>
-    <button class="ghost" onclick="call('data')">Refresh</button>${r === 'Devotee' ? '' : '<button class="ghost" onclick="chPin()">Change PIN</button>'}<button class="ghost" onclick="logout()">Logout</button></span></header>
+    <button class="ghost" onclick="call('data')">Refresh</button>${(S.roles || []).length > 1 && cred && cred.mobile ? '<button class="ghost" onclick="switchRole()">Switch role</button>' : ''}${r === 'Devotee' && !(cred && cred.mobile) ? '' : '<button class="ghost" onclick="chPin()">Change PIN</button>'}<button class="ghost" onclick="logout()">Logout</button></span></header>
     <main><nav>${tabs.map(t => `<button class="${tab == t[0] ? '' : 'ghost'}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('')}</nav><div id="v"></div></main>`;
   ({ sessions: vSessions, mine: vMine, request: vRequest, links: vLinks, users: vUsers, courses: vCourses })[tab]();
   syncLive();
@@ -606,17 +621,30 @@ function vDevotee() {
   }).join('') : '<div class="card">No session is scheduled for you right now. Please check again later.</div>';
 }
 
+// the roles of one person are ticked here; each role has its own courses (for example Teacher for the Gita, Volunteer for Narayaneeyam)
+const roleBoxes = u => !['Devotee', 'Teacher', 'Zoom Volunteer'].includes(u.role) ? '' :
+  `<div style="margin-top:6px"><b>Roles of this person</b>${['Devotee', 'Teacher', 'Zoom Volunteer'].map(r => `<label style="font-weight:400;margin-top:2px"><input type="checkbox" style="width:auto;margin-right:8px" ${S.users.some(x => x.person === u.person && x.role === r && x.status === 'Active') ? 'checked' : ''} onchange="togRole('${u.id}','${r}',this)">${r}</label>`).join('')}</div>`;
+async function togRole(userId, role, el) {
+  const u = S.users.find(x => x.id === userId), pr = S.users.filter(x => x.person === u.person), has = pr.find(x => x.role === role), x = { userId, role, on: el.checked };
+  if (el.checked && !has) {
+    if (role === 'Devotee') { const v = await ask('Roll number for ' + u.name + ' (for example SN0176)', { input: true, max: 15, ok: 'Add role' }); if (!v) return render(); x.newRoll = v.trim(); }
+    else if (!pr.some(y => y.phone)) { const v = await ask('Mobile number of ' + u.name + ' (digits only)', { input: true, numeric: true, max: 15, ok: 'Add role' }); if (!v) return render(); x.newMobile = v.trim(); }
+  }
+  if (!el.checked && !(await ask('Turn off the ' + role + ' role for ' + u.name + '?', { ok: 'Turn off' }))) return render();
+  if (!(await call('setRole', x))) render();
+}
 function vUsers() {
   const sa = S.user.role === 'Super Admin', roles = sa ? ['Super Admin', 'Admin'].concat(ROLES) : ROLES;
   $('v').innerHTML = `<div class="card"><h3>Add a user</h3>
-  <label>Name</label><input id="un"><label>Mobile number (for a Devotee, type the roll number)</label><input id="um" maxlength="15">
+  <label>Name</label><input id="un"><label>Mobile number (for a Devotee, type the roll number). A mobile number that already exists gets this role added to the same person</label><input id="um" maxlength="15">
   <label>PIN (4 digits, not needed for Devotees)</label><input id="up" inputmode="numeric" maxlength="4">
   <label>Role</label><select id="ur">${roles.map(x => `<option>${x}</option>`).join('')}</select>
   <label>Courses (a Devotee needs at least one. A Teacher or Volunteer with none ticked can take every course)</label>${S.courses.filter(c => c.active).map(c => `<label style="font-weight:400"><input type="checkbox" class="uc" value="${esc(c.name)}" style="width:auto;margin-right:8px">${esc(c.name)}</label>`).join('')}
   <button onclick="addU()">Add user</button></div>
-  ${S.users.slice().sort((a, b) => (b.status === 'Pending') - (a.status === 'Pending')).map(u => `<div class="card"><b>${esc(u.name)}</b> <span class="badge">${esc(u.role)}</span> <span class="badge">${esc(u.status)}</span>
+  ${S.users.slice().sort((a, b) => ((b.status === 'Pending') - (a.status === 'Pending')) || String(a.name).localeCompare(String(b.name)) || String(a.person).localeCompare(String(b.person)) || String(a.role).localeCompare(String(b.role))).map(u => `<div class="card"><b>${esc(u.name)}</b> <span class="badge">${esc(u.role)}</span> <span class="badge">${esc(u.status)}</span>
   <div class="mut">${esc(u.mobile)}${u.role === 'Devotee' ? ' &middot; ' + (devCourses(u).length ? esc(devCourses(u).join(', ')) : 'No course yet') : (['Teacher', 'Zoom Volunteer'].includes(u.role) ? ' &middot; ' + (devCourses(u).length ? esc(devCourses(u).join(', ')) : 'All courses') : '')}</div>
-  ${['Devotee', 'Teacher', 'Zoom Volunteer'].includes(u.role) ? `<details><summary>Courses of this person</summary>${u.role === 'Devotee' ? '' : '<p class="mut">Leave all unticked for every course.</p>'}${S.courses.filter(c => c.active).map(c => `<label style="font-weight:400"><input type="checkbox" class="ce_${u.id}" value="${esc(c.name)}" style="width:auto;margin-right:8px" ${devCourses(u).includes(c.name) ? 'checked' : ''}>${esc(c.name)}</label>`).join('')}<button onclick="saveCourses('${u.id}')">Save courses</button></details>` : ''}
+  ${roleBoxes(u)}
+  ${['Devotee', 'Teacher', 'Zoom Volunteer'].includes(u.role) ? `<details><summary>Courses for the ${esc(u.role)} role</summary>${u.role === 'Devotee' ? '' : '<p class="mut">Leave all unticked for every course.</p>'}${S.courses.filter(c => c.active).map(c => `<label style="font-weight:400"><input type="checkbox" class="ce_${u.id}" value="${esc(c.name)}" style="width:auto;margin-right:8px" ${devCourses(u).includes(c.name) ? 'checked' : ''}>${esc(c.name)}</label>`).join('')}<button onclick="saveCourses('${u.id}')">Save courses</button></details>` : ''}
   ${u.status === 'Pending' ? `<button class="ok" onclick="call('reviewUser',{userId:'${u.id}',approve:true})">Approve</button><button class="bad" onclick="call('reviewUser',{userId:'${u.id}',approve:false})">Reject</button>` : ''}
   ${(sa || !['Admin', 'Super Admin'].includes(u.role)) && u.role !== 'Devotee' ? `<button class="ghost" onclick="rst('${u.id}')">Reset PIN</button>` : ''}
   ${sa && u.id !== S.user.id ? `<button class="ghost" onclick="call('setUserStatus',{userId:'${u.id}'})">${u.status == 'Active' ? 'Deactivate' : 'Activate'}</button>` : ''}
@@ -700,7 +728,7 @@ async function clearAll() {
 async function addC() { if (await call('addCourse', { name: $('cn').value.trim() })) msg('Course added'); }
 
 // Restore login after a page refresh
-try { const c = sessionStorage.getItem('c'); if (c) { cred = JSON.parse(c); call('data').then(ok => { if (!ok) { cred = null; render(); } }); } } catch (e) {}
+try { const c = sessionStorage.getItem('c'); if (c) { cred = JSON.parse(c); call('data').then(ok => { if (!ok && !chooseView) { cred = null; render(); } }); } } catch (e) {}
 render();
 
 // ---------- live YouTube video for devotees ----------
