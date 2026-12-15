@@ -64,6 +64,13 @@ let busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'se
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+// typed (not yet saved) mistakes and remarks are kept when the screen redraws
+function keepInputs(draw) {
+  const keep = {};
+  document.querySelectorAll('[id^="mk_"],[id^="rm_"],[id^="lk_"],[id^="lr_"]').forEach(e => { keep[e.id] = e.value; });
+  draw();
+  Object.keys(keep).forEach(k => { const e = document.getElementById(k); if (e && keep[k] !== e.value) e.value = keep[k]; });
+}
 function msg(t, bad) {
   $('poptxt').textContent = t; $('popbox').className = bad ? 'bad' : '';
   $('pop').hidden = false; $('popok').focus();
@@ -75,7 +82,7 @@ function ask(text, o) {
   return new Promise(res => {
     const d = $('dlg'), inp = $('dlgin');
     $('dlgtxt').textContent = text;
-    inp.hidden = !o.input; inp.value = ''; inp.type = o.secret ? 'password' : 'text'; inp.inputMode = o.numeric ? 'numeric' : 'text'; inp.maxLength = o.max || 50;
+    inp.hidden = !o.input; inp.value = o.value || ''; inp.type = o.secret ? 'password' : 'text'; inp.inputMode = o.numeric ? 'numeric' : 'text'; inp.maxLength = o.max || 50;
     $('dlgok').textContent = o.ok || 'Yes'; $('dlgno').textContent = 'Cancel';
     d.hidden = false;
     (o.input ? inp : $('dlgok')).focus();
@@ -114,7 +121,7 @@ async function call(action, extra, quiet) {
     }
     if (!j.ok) throw new Error(j.error);
     if (!j.sessions) throw new Error('The Google script is an older version. Please deploy the new Code.gs as a New version, then refresh this page.');
-    if (!(quiet && slotPending > 1)) { S = j; render(); }   // while more taps are waiting, the screen keeps the latest tap
+    if (!(quiet && slotPending > 1)) keepInputs(() => { S = j; render(); });   // while more taps are waiting, the screen keeps the latest tap
     if (j.notice) msg(j.notice); return true;
   } catch (e) {
     const m = e.message || 'Network problem. Please try again.';
@@ -294,7 +301,7 @@ function vMineT() {
   const rc = [];
   S.sessions.filter(s => s.course === mineCourse).forEach(s => (s.mine || []).forEach(c => rc.push({ s, c })));
   rc.sort((x, y) => (x.s.date + x.c.start).localeCompare(y.s.date + y.c.start));
-  $('v').innerHTML = `<div class="card"><h3>My slots</h3><label for="mc">Course</label>
+  $('v').innerHTML = `${liveMarks()}<div class="card"><h3>My slots</h3><label for="mc">Course</label>
     <select id="mc" onchange="mineCourse=this.value;vMine()"><option value="">-- Select course --</option>${S.courses.filter(c => c.active).map(c => `<option ${c.name === mineCourse ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
     ${mineCourse ? (rc.length ? `<div style="overflow-x:auto"><table class="tb"><tr><th>Date</th><th>Lesson</th><th>Start Time</th><th>End Time</th><th>Action</th></tr>
       ${rc.map(x => `<tr><td>${dtf(x.s.date)}</td><td>${esc(lessonLabel(x.s.course, x.s.lesson))}</td><td>${t12(x.c.start)}</td><td>${t12(x.c.end)}</td><td>${['Completed', 'Cancelled'].includes(x.s.status) || x.c.past ? ''
@@ -302,15 +309,36 @@ function vMineT() {
       : '<p class="mut">You have not confirmed any time for this course.</p>') : ''}</div>
     ${mineCourse && rc.length ? `<div class="card"><h3>Mistakes and remarks</h3>${rc.map(x => marksPanel(x.s, x.c)).join('')}</div>` : ''}`;
 }
+function liveRow(z) {
+  const saved = z.mistakes !== '';
+  return `<tr><td><b>${esc(z.roll)}</b> ${esc(z.name)}<br><span class="mut">${z.status === 'Now' ? 'On now' : 'Done'}${z.sat ? ', started ' + t12(z.sat) : ''}</span></td>
+    <td style="white-space:nowrap"><button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',-1)">&minus;</button> <input id="lk_${z.id}" type="number" inputmode="numeric" min="0" placeholder="0" style="width:80px;display:inline-block" value="${esc(z.mistakes)}"> <button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',1)">+</button></td>
+    <td><input id="lr_${z.id}" maxlength="200" style="min-width:150px" value="${esc(z.remark)}"></td>
+    <td><button class="ok" style="margin:0;padding:8px 14px" onclick="saveLive('${z.id}')">${saved ? 'Update' : 'Save'}</button>${saved ? '<div class="mut">Saved: ' + esc(z.mistakes) + '</div>' : ''}</td></tr>`;
+}
+function liveMarks() {
+  return S.sessions.filter(s => s.date === S.today && ['Confirmed', 'In Progress'].includes(s.status) && (s.tslots || []).length).map(s => {
+    const sl = s.tslots.slice().sort((a, b) => a.order - b.order);
+    const list = sl.filter(z => z.status === 'Now').concat(sl.filter(z => z.status === 'Done').reverse().slice(0, 6));
+    return `<div class="card"><h3>${esc(ttl(s))}: live marking</h3>` + (list.length
+      ? `<p class="mut">Tap + for each mistake while the devotee reads, then Save. This screen refreshes by itself.</p><div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Mistakes</th><th>Remark</th><th></th></tr>${list.map(liveRow).join('')}</table></div>`
+      : '<p class="mut">No devotee of your time is on right now. They appear here as soon as the volunteer starts them.</p>') + '</div>';
+  }).join('');
+}
+function lkAdd(id, n) { const e = $('lk_' + id); e.value = Math.max(0, (parseInt(e.value, 10) || 0) + n); }
+async function saveLive(id) {
+  const e = $('lk_' + id); let v = e.value.trim();
+  if (v === '') { v = '0'; e.value = '0'; }
+  await call('markMany', { items: [{ slotId: id, mistakes: v, remark: $('lr_' + id).value.trim() }], live: true }, true);
+}
 function marksPanel(s, c) {
   const sl = (s.tslots || []).filter(z => tmn(z.pstart) >= tmn(c.start) && tmn(z.pend) <= tmn(c.end));
   const title = `${esc(lessonLabel(s.course, s.lesson))} &middot; ${dtf(s.date)} &middot; ${t12(c.start)} to ${t12(c.end)}`;
   let body;
   if (!sl.length) body = '<p class="mut">No devotees in this time.</p>';
-  else if (!c.over) body = `<p class="mut">You can mark after ${t12(c.end)} on ${dtf(s.date)}, or when all devotees in your time are finished.</p>`;
-  else body = `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Mistakes</th><th>Remarks</th></tr>${sl.map(z => z.status === 'Done'
-    ? `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td><input id="mk_${z.id}" type="number" inputmode="numeric" min="0" style="width:90px" value="${esc(z.mistakes)}"></td><td><input id="rm_${z.id}" style="min-width:200px" maxlength="200" value="${esc(z.remark)}"></td></tr>`
-    : `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td colspan="2" class="mut">${SLL[z.status] || z.status}</td></tr>`).join('')}</table></div>
+  else body = `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time taken</th><th>Mistakes</th><th>Remarks</th></tr>${sl.map(z => ['Done', 'Now'].includes(z.status)
+    ? `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td>${tkn(z)}</td><td><input id="mk_${z.id}" type="number" inputmode="numeric" min="0" style="width:90px" value="${esc(z.mistakes)}"></td><td><input id="rm_${z.id}" style="min-width:200px" maxlength="200" value="${esc(z.remark)}"></td></tr>`
+    : `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td></td><td colspan="2" class="mut">${SLL[z.status] || z.status}</td></tr>`).join('')}</table></div>
     <button class="ok" onclick="saveMarks('${s.id}','${c.id}')">Save</button>`;
   return `<details><summary>${title}</summary>${body}</details>`;
 }
@@ -326,18 +354,53 @@ function vMineV() {
   $('v').innerHTML = list.length ? list.map(s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
     ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
     <b>My confirmed time</b>${timesTable(s.mine, !['Completed', 'Cancelled'].includes(s.status))}
-    ${progress(s)}${cons(s)}</div>`).join('')
+    ${progress(s)}${report(s, s.slots, false)}${cons(s)}</div>`).join('')
     : '<div class="card">You have not confirmed any time yet. Open the Sessions tab to confirm.</div>';
 }
 
 // ---------- Volunteer / Admin: devotee slots ----------
+const dmin = l => l.sat && l.dat ? tmn(l.dat) - tmn(l.sat) : null;
+const taken = l => { const m = dmin(l); return m === null ? '' : (m < 1 ? 'under 1 min' : m + ' min'); };
+const tkn = l => l.sat ? t12(l.sat) + (l.dat ? ' to ' + t12(l.dat) + ' (' + taken(l) + ')' : ' (on now)') : '';
+const rbtn = l => `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="vRemark('${l.id}')">${l.vremark ? 'Edit remark' : 'Remark'}</button>`;
 function slotRow(l, ro) {
   const can = !ro && (l.ready || isAd());
-  const b = !can ? '' : l.status === 'Scheduled' ? sbtn(l.id, 'Now', 'Start', 'ok') + sbtn(l.id, 'Done', 'Done', '') + sbtn(l.id, 'Missed', 'Missed', 'bad')
+  const b = (!can ? '' : l.status === 'Scheduled' ? sbtn(l.id, 'Now', 'Start', 'ok') + sbtn(l.id, 'Done', 'Done', '') + sbtn(l.id, 'Missed', 'Missed', 'bad')
     : l.status === 'Now' ? sbtn(l.id, 'Done', 'Done', 'ok') + sbtn(l.id, 'Missed', 'Missed', 'bad')
-    : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '';
+    : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '') + (!ro && ['Now', 'Done', 'Missed'].includes(l.status) ? rbtn(l) : '');
   const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
-  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}</td><td>${SLL[l.status] || l.status}${note}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
+  const act = l.sat ? `<br><span class="mut">Actual ${tkn(l)}</span>` : '';
+  const who = l.status === 'Done' && (l.teacher || l.volunteer) ? `<br><span class="mut">${l.teacher ? 'Teacher: ' + esc(l.teacher) : ''}${l.teacher && l.volunteer ? ' | ' : ''}${l.volunteer ? 'Volunteer: ' + esc(l.volunteer) : ''}</span>` : '';
+  const vr = l.vremark ? `<br><span class="mut">Volunteer remark: ${esc(l.vremark)}</span>` : '';
+  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
+}
+async function vRemark(id) {
+  let cur = '';
+  S.sessions.forEach(s => (s.slots || []).forEach(l => { if (l.id === id) cur = l.vremark || ''; }));
+  const t = await ask('Your remark for this devotee (optional)', { input: true, value: cur, max: 200, ok: 'Save' });
+  if (t !== null) await call('vremark', { slotId: id, remark: t.trim() });
+}
+// ---------- session report: who handled whom, actual times, minutes taken ----------
+function actualSpan(sl) {
+  const a = sl.map(x => x.sat).filter(Boolean).map(tmn), b = sl.map(x => x.dat).filter(Boolean).map(tmn);
+  return a.length ? { a: Math.min(...a), b: b.length ? Math.max(...b) : null } : null;
+}
+function report(s, list, marks) {
+  const sl = (list || []).slice().sort((x, y) => x.order - y.order);
+  if (!sl.length || !s.started) return '';
+  const sp = actualSpan(sl), dn = sl.filter(x => dmin(x) !== null), avg = dn.length ? dn.reduce((t, x) => t + dmin(x), 0) / dn.length : null;
+  const over = sp && sp.b !== null ? sp.b - tmn(s.end) : null;
+  const sum = `<p class="mut" style="margin:6px 0">Planned: ${rng(s.start, s.end)}.${sp ? ` Actual: ${t12(hmm(sp.a))}${sp.b !== null ? ' to ' + t12(hmm(sp.b)) : ' (still running)'}${over > 0 ? ' (' + over + ' min later than planned)' : ''}.` : ''}${avg !== null ? ` Average per devotee: ${avg.toFixed(1)} min (${dn.length} devotees). Times are to the nearest minute.` : ''}</p>`;
+  const row = x => `<tr><td><b>${esc(x.roll)}</b></td><td>${esc(x.name)}</td><td>${esc(['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher)}</td><td>${esc(x.volunteer)}</td><td>${rng(x.pstart, x.pend)}</td><td>${x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : ''}</td><td>${taken(x)}</td><td>${SLL[x.status] || x.status}</td>${marks ? `<td>${esc(x.mistakes || '')}</td><td>${esc(x.remark || '')}</td>` : ''}<td>${esc(x.vremark || '')}</td></tr>`;
+  return `<details><summary>Session report</summary>${sum}<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Teacher</th><th>Volunteer</th><th>Planned</th><th>Actual</th><th>Taken</th><th>Status</th>${marks ? '<th>Mistakes</th><th>Teacher remark</th>' : ''}<th>Volunteer remark</th></tr>${sl.map(row).join('')}</table></div>
+    <button class="ghost" onclick="copyReport('${s.id}')">Copy report</button></details>`;
+}
+function copyReport(id) {
+  const s = S.sessions.find(x => x.id == id), marks = isAd() || S.user.role === 'Teacher';
+  const sl = (s.slots && s.slots.length ? s.slots : s.tslots || []).slice().sort((a, b) => a.order - b.order);
+  const head = ['Roll No', 'Name', 'Teacher', 'Volunteer', 'Planned', 'Actual', 'Minutes', 'Status'].concat(marks ? ['Mistakes', 'Teacher remark'] : [], ['Volunteer remark']);
+  const t = [ttl(s) + ' | ' + dtf(s.date), head.join('\t')].concat(sl.map(x => [x.roll, x.name, ['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher, x.volunteer, rng(x.pstart, x.pend), x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : '', dmin(x) === null ? '' : dmin(x), SLL[x.status] || x.status].concat(marks ? [x.mistakes || '', x.remark || ''] : [], [x.vremark || '']).join('\t'))).join('\n');
+  navigator.clipboard.writeText(t).then(() => msg('Copied. You can paste it in Excel or WhatsApp.'), () => msg('Could not copy. Please try again.', 1));
 }
 const slotTable = (list, ro) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isAd() ? '<th>Mistakes</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(l => slotRow(l, ro)).join('')}</table></div>`;
 function cons(s) {
@@ -390,7 +453,7 @@ function vAdmin() {
   const card = s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
     ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], ['Teacher and volunteer cover', s.ready >= s.n ? 'All devotee slots' : s.ready ? 'Some devotee slots' : 'No devotee slots yet'], ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
     ${covTable(s, 'Teacher', 'Teachers')}${covTable(s, 'Volunteer', 'Zoom Volunteers')}
-    ${s.status === 'Cancelled' ? '' : progress(s)}
+    ${s.status === 'Cancelled' ? '' : progress(s) + report(s, s.slots, true)}
     <details><summary>Admin options</summary>
       <p class="mut" style="margin:6px 0">Session status changes by itself. Use these only for special cases.</p>
       ${['Cancelled', 'Completed'].includes(s.status) ? `<button class="ghost" onclick="sact('${s.id}','reopen','Reopen this session?')">Reopen session</button>`
@@ -534,7 +597,7 @@ function vDevotee() {
     const when = m.ready || mst !== 'Scheduled' ? `<b style="font-size:20px">${rng(m.start, m.end)}</b>${m.pstart && m.pstart !== m.start && mst === 'Scheduled' ? `<br><span class="mut">Revised. Earlier time was ${t12(m.pstart)}</span>` : ''}` : 'Will be shown once a teacher and a volunteer confirm';
     const dayTag = future ? ' (upcoming)' : s.date === today ? ' (today)' : '';
     return `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(future && s.status === 'In Progress' ? 'Confirmed' : s.status)}</span>
-      ${kv([['Date', dtf(s.date) + dayTag], ['Session time', rng(s.start, s.end)], ['Your approximate time', when], ['Now participating', turn], ['Your status', mine],
+      ${kv([['Date', dtf(s.date) + dayTag], ['Session time', rng(s.start, s.end)], ['Your approximate time', when], ['Now participating', turn], ['Your status', mine], ['Teacher', esc(m.teacher || '')], ['Zoom volunteer', esc(m.volunteer || '')],
         ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : '']])}
       ${future ? '' : devProg(s)}
       ${mst === 'Scheduled' && !s.started && !done ? `<button class="bad" onclick="devNo('${s.id}')">Not Available</button>` : ''}
@@ -672,7 +735,7 @@ async function syncLive() {
 // Volunteers refresh every 30 seconds and devotees every 90 seconds (this keeps the progress and times up to date)
 let pollAt = 0;
 setInterval(async () => {
-  if (!cred || !S || busy || slotPending > 0 || !['Devotee', 'Zoom Volunteer'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
+  if (!cred || !S || busy || slotPending > 0 || !['Devotee', 'Zoom Volunteer', 'Teacher'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
   if (S.user.role === 'Devotee' && Date.now() - pollAt < 85000) return;
   pollAt = Date.now();
   try {
@@ -680,7 +743,7 @@ setInterval(async () => {
     const j = await r.json();
     if (j.same) return;   // nothing changed since the last time: nothing to draw
     if (slotPending > 0) return;
-    if (j.ok && j.sessions && JSON.stringify(j.sessions) !== JSON.stringify(S.sessions)) { S = j; render(); }
+    if (j.ok && j.sessions && JSON.stringify(j.sessions) !== JSON.stringify(S.sessions)) keepInputs(() => { S = j; render(); });
     else if (j.ok && j.ver) S.ver = j.ver;
   } catch (e) {}
 }, 30000);
