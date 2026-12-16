@@ -67,7 +67,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 // typed (not yet saved) mistakes and remarks are kept when the screen redraws
 function keepInputs(draw) {
   const keep = {};
-  document.querySelectorAll('[id^="mk_"],[id^="rm_"],[id^="lk_"],[id^="lr_"]').forEach(e => { keep[e.id] = e.value; });
+  document.querySelectorAll('[id^="mk_"],[id^="rm_"],[id^="lk_"],[id^="lr_"]').forEach(e => { if (e.value !== e.defaultValue) keep[e.id] = e.value; });   // only what was really typed
   draw();
   Object.keys(keep).forEach(k => { const e = document.getElementById(k); if (e && keep[k] !== e.value) e.value = keep[k]; });
 }
@@ -196,7 +196,8 @@ function render() {
   const r = S.user.role, ad = isAd();
   // a teacher or volunteer who has already confirmed a time opens My slots first; otherwise Sessions
   if (!tabSet) { tabSet = true; if (['Teacher', 'Zoom Volunteer'].includes(r)) tab = S.sessions.some(s => (s.mine || []).length) ? 'mine' : 'sessions'; }
-  const tabs = [['sessions', r === 'Devotee' ? 'My sessions' : 'Sessions']];
+  const nrq = (S.reqs || []).length;
+  const tabs = [['sessions', (r === 'Devotee' ? 'My sessions' : 'Sessions') + (nrq ? ' (' + nrq + ' requests)' : '')]];
   if (['Teacher', 'Zoom Volunteer'].includes(r)) tabs.push(['mine', 'My slots']);
   if (ad) tabs.push(['request', 'Create session']);
   if (ad) tabs.push(['links', 'Links']);
@@ -208,6 +209,9 @@ function render() {
     <button class="ghost" onclick="call('data')">Refresh</button>${(S.roles || []).length > 1 && cred && cred.mobile ? '<button class="ghost" onclick="switchRole()">Switch role</button>' : ''}${r === 'Devotee' && !(cred && cred.mobile) ? '' : '<button class="ghost" onclick="chPin()">Change PIN</button>'}<button class="ghost" onclick="logout()">Logout</button></span></header>
     <main><nav>${tabs.map(t => `<button class="${tab == t[0] ? '' : 'ghost'}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('')}</nav><div id="v"></div></main>`;
   ({ sessions: vSessions, mine: vMine, request: vRequest, links: vLinks, users: vUsers, courses: vCourses })[tab]();
+  // slot requests: devotees see what they can ask for; volunteers and Admin see what waits for a decision
+  if (tab === 'sessions' && r === 'Devotee') $('v').insertAdjacentHTML('afterbegin', reqOpenCard());
+  if ((tab === 'sessions' || (tab === 'mine' && r === 'Zoom Volunteer')) && (S.reqs || []).length) $('v').insertAdjacentHTML('afterbegin', reqCard());
   syncLive();
 }
 
@@ -594,6 +598,26 @@ async function reqS() {
 }
 
 // ---------- Devotee ----------
+function reqOpenCard() {
+  const l = S.reqOpen || [];
+  if (!l.length) return '';
+  return `<div class="card"><h3>Sessions you can ask to join</h3><p class="mut">You are enrolled in these courses but you have no slot yet. Ask for a slot: a volunteer will approve it, and your time will be at the end of the list.</p>${l.map(q => `<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:6px"><b>${esc(ttl(q))}</b>${kv([['Date', dtf(q.date)], ['Session time', rng(q.start, q.end)]])}${q.rstatus === 'Pending' ? `<span class="badge">Request sent. Waiting for approval</span><br><button class="ghost" onclick="reqCancel('${q.rid}')">Cancel request</button>` : q.rstatus === 'Rejected' ? `<span class="badge No">Not approved</span>${q.rnote ? '<div class="mut">' + esc(q.rnote) + '</div>' : ''}` : `<button class="ok" onclick="reqSlot('${q.id}')">Request a slot</button>`}</div>`).join('')}</div>`;
+}
+const reqSlot = id => call('reqSlot', { id });
+async function reqCancel(rid) { if (await ask('Cancel your request?')) await call('reqCancel', { reqId: rid }); }
+function reqCard() {
+  const l = S.reqs || [];
+  if (!l.length) return '';
+  return `<div class="card"><h3>Slot requests (${l.length})</h3><p class="mut">These devotees are not in the session and ask to join. Approving adds the devotee at the end of the list and extends the session.</p>
+    <div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Session</th><th>Action</th></tr>${l.map(q => `<tr><td><b>${esc(q.roll)}</b> ${esc(q.name)}</td><td>${esc(ttl(q))}<br><span class="mut">${dtf(q.date)}, ${rng(q.start, q.end)}</span></td><td><button class="ok" style="margin:0 6px 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',true)">Approve</button><button class="bad" style="margin:0 0 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',false)">Reject</button></td></tr>`).join('')}</table></div>
+    ${l.length > 1 ? `<button class="ok" onclick="reqAll()">Approve all (${l.length})</button>` : ''}</div>`;
+}
+async function reqDec(id, yes) {
+  if (yes) return call('reqDecide', { reqId: id, approve: true });
+  const n = await ask('Reason for not approving (optional). The devotee will see it.', { input: true, max: 100, ok: 'Reject' });
+  if (n !== null) await call('reqDecide', { reqId: id, approve: false, note: n.trim() });
+}
+async function reqAll() { if (await ask('Approve all ' + (S.reqs || []).length + ' requests? The devotees are added at the end of their sessions.', { ok: 'Approve all' })) await call('reqApproveAll'); }
 async function devNo(id) { if (await ask('Mark Not Available for this session?')) { if (await call('devSlot', { id, resp: 'No' })) msg('Noted. You are marked Not Available for this session.'); } }
 function devYes(id) { call('devSlot', { id, resp: 'Yes' }).then(ok => ok && msg('Thank you. You are available again.')); }
 function devProg(s) {
@@ -771,7 +795,7 @@ setInterval(async () => {
     const j = await r.json();
     if (j.same) return;   // nothing changed since the last time: nothing to draw
     if (slotPending > 0) return;
-    if (j.ok && j.sessions && JSON.stringify(j.sessions) !== JSON.stringify(S.sessions)) keepInputs(() => { S = j; render(); });
+    if (j.ok && j.sessions && JSON.stringify([j.sessions, j.reqs, j.reqOpen]) !== JSON.stringify([S.sessions, S.reqs, S.reqOpen])) keepInputs(() => { S = j; render(); });
     else if (j.ok && j.ver) S.ver = j.ver;
   } catch (e) {}
 }, 30000);
