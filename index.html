@@ -50,7 +50,7 @@ a{color:var(--pri);font-weight:600}
 </head>
 <body>
 <div id="pop" role="alertdialog" aria-modal="true" aria-labelledby="poptxt" hidden><div id="popbox"><p id="poptxt"></p><button id="popok" onclick="closePop()">OK</button></div></div>
-<div id="dlg" hidden><div id="dlgbox"><p id="dlgtxt"></p><input id="dlgin" hidden autocomplete="off"><div><button id="dlgok">Yes</button><button class="ghost" id="dlgno">Cancel</button></div></div></div>
+<div id="dlg" hidden><div id="dlgbox"><p id="dlgtxt"></p><input id="dlgin" hidden autocomplete="off"><select id="dlgsel" hidden style="margin-bottom:10px"></select><div><button id="dlgok">Yes</button><button class="ghost" id="dlgno">Cancel</button></div></div></div>
 <div id="wait" hidden><div id="waitbox"><div class="spin"></div>Please wait...</div></div>
 <div id="liveBox" hidden></div>
 <div id="app"></div>
@@ -59,7 +59,7 @@ a{color:var(--pri);font-weight:600}
 const API = 'https://script.google.com/macros/s/AKfycbz8V6ehBJkwTXLtDIBFlxBJJGVPJAf7Cc4yKgbkG7L0Sf7kpx5f0OiPqg_RoewpNrj9/exec';
 
 const DUR = [15, 20, 30, 45, 60, 75, 90, 120];
-const ROLES = ['Teacher', 'Zoom Volunteer', 'Devotee'];
+const ROLES = ['Coordinator', 'Teacher', 'Zoom Volunteer', 'Devotee'];
 let chooseView = null, busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -82,13 +82,14 @@ function ask(text, o) {
   return new Promise(res => {
     const d = $('dlg'), inp = $('dlgin');
     $('dlgtxt').textContent = text;
+    const sel = $('dlgsel'); sel.hidden = !o.options; if (o.options) sel.innerHTML = o.options.map(x => '<option value="' + esc(x.v) + '">' + esc(x.t) + '</option>').join('');
     inp.hidden = !o.input; inp.value = o.value || ''; inp.type = o.secret ? 'password' : 'text'; inp.inputMode = o.numeric ? 'numeric' : 'text'; inp.maxLength = o.max || 50;
     $('dlgok').textContent = o.ok || 'Yes'; $('dlgno').textContent = 'Cancel';
     d.hidden = false;
     (o.input ? inp : $('dlgok')).focus();
     const done = v => { d.hidden = true; $('dlgok').onclick = $('dlgno').onclick = inp.onkeydown = null; res(v); };
-    $('dlgok').onclick = () => done(o.input ? inp.value : true);
-    $('dlgno').onclick = () => done(o.input ? null : false);
+    $('dlgok').onclick = () => done(o.options ? sel.value : o.input ? inp.value : true);
+    $('dlgno').onclick = () => done(o.input || o.options ? null : false);
     inp.onkeydown = e => { if (e.key === 'Enter') done(inp.value); };
   });
 }
@@ -162,6 +163,7 @@ async function pickRole(r) {
 }
 function logout() { chooseView = null; cred = null; S = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = ''; try { sessionStorage.clear(); } catch (e) {} render(); }
 const isAd = () => S.user.role === 'Super Admin' || S.user.role === 'Admin';
+const isAc = () => isAd() || S.user.role === 'Coordinator';
 const opts = (role, blank) => (blank ? '<option value="">-- Select --</option>' : '') +
   S.users.filter(u => u.role === role && u.status === 'Active').map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
 const durOpts = sel => DUR.map(x => `<option value="${x}" ${x == sel ? 'selected' : ''}>${x} minutes</option>`).join('');
@@ -199,7 +201,7 @@ function render() {
   const nrq = (S.reqs || []).length;
   const tabs = [['sessions', (r === 'Devotee' ? 'My sessions' : 'Sessions') + (nrq ? ' (' + nrq + ' requests)' : '')]];
   if (['Teacher', 'Zoom Volunteer'].includes(r)) tabs.push(['mine', 'My slots']);
-  if (ad) tabs.push(['request', 'Create session']);
+  if (ad || r === 'Coordinator') tabs.push(['request', 'Create session']);
   if (ad) tabs.push(['links', 'Links']);
   const pn = ad ? S.users.filter(u => u.status === 'Pending').length : 0;
   if (ad) tabs.push(['users', 'Users' + (pn ? ' (' + pn + ' pending)' : '')]);
@@ -253,7 +255,7 @@ const sbtn = (id, st, label, cls) => `<button class="${cls}" style="margin:2px 6
 
 function vSessions() {
   if (S.user.role === 'Devotee') return vDevotee();
-  if (isAd()) return vAdmin();
+  if (isAc()) return vAdmin();
   return vOpen();
 }
 
@@ -326,46 +328,68 @@ function vMineT() {
       ${rc.map(x => `<tr><td>${dtf(x.s.date)}</td><td>${esc(lessonLabel(x.s.course, x.s.lesson))}</td><td>${t12(x.c.start)}</td><td>${t12(x.c.end)}</td><td>${['Completed', 'Cancelled'].includes(x.s.status) || x.c.past ? ''
         : `<button class="bad" style="margin:0;padding:8px 14px" onclick="relC('${x.c.id}')">Cancel</button>`}</td></tr>`).join('')}</table></div>`
       : '<p class="mut">You have not confirmed any time for this course.</p>') : ''}</div>
-    ${mineCourse && rc.length ? `<div class="card"><h3>Mistakes and remarks</h3>${rc.map(x => marksPanel(x.s, x.c)).join('')}</div>` : ''}`;
+    ${mineCourse ? marksCard(rc) : ''}`;
 }
+const inBlock = (z, c) => tmn(z.pstart) >= tmn(c.start) && tmn(z.pend) <= tmn(c.end);
+const extraSlots = s => (s.tslots || []).filter(z => !(s.mine || []).some(c => inBlock(z, c)));
+const blockList = (s, c) => c ? (s.tslots || []).filter(z => inBlock(z, c)) : extraSlots(s);
+const naBtn = (z, st) => `<button class="ghost" style="margin:4px 0 0;padding:6px 10px" onclick="notAtt('${z.id}')">${st || 'Did not attend under my slot'}</button>`;
 function liveRow(z) {
   const saved = z.mistakes !== '';
   return `<tr><td><b>${esc(z.roll)}</b> ${esc(z.name)}<br><span class="mut">${z.status === 'Now' ? 'On now' : 'Done'}${z.sat ? ', started ' + t12(z.sat) : ''}</span></td>
     <td style="white-space:nowrap"><button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',-1)">&minus;</button> <input id="lk_${z.id}" type="number" inputmode="numeric" min="0" placeholder="0" style="width:80px;display:inline-block" value="${esc(z.mistakes)}"> <button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',1)">+</button></td>
-    <td><input id="lr_${z.id}" maxlength="200" style="min-width:150px" value="${esc(z.remark)}"></td>
-    <td><button class="ok" style="margin:0;padding:8px 14px" onclick="saveLive('${z.id}')">${saved ? 'Update' : 'Save'}</button>${saved ? '<div class="mut">Saved: ' + esc(z.mistakes) + '</div>' : ''}</td></tr>`;
+    <td><input id="lr_${z.id}" maxlength="200" placeholder="Remark (required)" style="min-width:150px" value="${esc(z.remark)}"></td>
+    <td><button class="ok" style="margin:0;padding:8px 14px" onclick="saveLive('${z.id}')">${saved ? 'Update' : 'Save'}</button>${saved ? '<div class="mut">Saved: ' + esc(z.mistakes) + '</div>' : ''}<br>${naBtn(z)}</td></tr>`;
 }
 function liveMarks() {
   return S.sessions.filter(s => s.date === S.today && ['Confirmed', 'In Progress'].includes(s.status) && (s.tslots || []).length).map(s => {
     const sl = s.tslots.slice().sort((a, b) => a.order - b.order);
     const list = sl.filter(z => z.status === 'Now').concat(sl.filter(z => z.status === 'Done').reverse().slice(0, 6));
     return `<div class="card"><h3>${esc(ttl(s))}: live marking</h3>` + (list.length
-      ? `<p class="mut">Tap + for each mistake while the devotee reads, then Save. This screen refreshes by itself.</p><div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Mistakes</th><th>Remark</th><th></th></tr>${list.map(liveRow).join('')}</table></div>`
-      : '<p class="mut">No devotee of your time is on right now. They appear here as soon as the volunteer starts them.</p>') + '</div>';
+      ? `<p class="mut">Tap + for each mistake while the devotee reads. The number of mistakes and a remark are both needed. This screen refreshes by itself.</p><div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Mistakes</th><th>Remark</th><th></th></tr>${list.map(liveRow).join('')}</table></div>`
+      : '<p class="mut">No devotee of yours is on right now. They appear here as soon as the volunteer starts them.</p>') + '</div>';
   }).join('');
 }
 function lkAdd(id, n) { const e = $('lk_' + id); e.value = Math.max(0, (parseInt(e.value, 10) || 0) + n); }
 async function saveLive(id) {
-  const e = $('lk_' + id); let v = e.value.trim();
-  if (v === '') { v = '0'; e.value = '0'; }
-  await call('markMany', { items: [{ slotId: id, mistakes: v, remark: $('lr_' + id).value.trim() }], live: true }, true);
+  const v = $('lk_' + id).value.trim(), r = $('lr_' + id).value.trim();
+  if (v === '') return msg('Please enter the number of mistakes (0 if none).', 1);
+  if (!r) return msg('Please write a remark.', 1);
+  await call('markMany', { items: [{ slotId: id, mistakes: v, remark: r }], live: true }, true);
+}
+async function notAtt(id) {
+  if (await ask('Did this devotee not attend under your slot? Any mistakes you entered for her are removed, and a volunteer will choose the teacher who conducted her.', { ok: 'Yes, did not attend' })) await call('notAttended', { slotId: id });
+}
+function marksCard(rc) {
+  const ex = S.sessions.filter(s => s.course === mineCourse && extraSlots(s).length);
+  if (!rc.length && !ex.length) return '';
+  return `<div class="card"><h3>Mistakes and remarks</h3><p class="mut">Both the number of mistakes and a remark are needed for every devotee. If a devotee did not attend under your slot, press "Did not attend under my slot": a volunteer then chooses the teacher who conducted her.</p>${rc.map(x => marksPanel(x.s, x.c)).join('')}${ex.map(s => marksPanel(s, null)).join('')}</div>`;
 }
 function marksPanel(s, c) {
-  const sl = (s.tslots || []).filter(z => tmn(z.pstart) >= tmn(c.start) && tmn(z.pend) <= tmn(c.end));
-  const title = `${esc(lessonLabel(s.course, s.lesson))} &middot; ${dtf(s.date)} &middot; ${t12(c.start)} to ${t12(c.end)}`;
+  const sl = blockList(s, c);
+  const need = sl.filter(z => z.status === 'Done' && (z.mistakes === '' || !z.remark)).length;
+  const title = `${esc(lessonLabel(s.course, s.lesson))} &middot; ${dtf(s.date)} &middot; ${c ? t12(c.start) + ' to ' + t12(c.end) : 'assigned to you by a volunteer'}${need ? ` <span class="badge No">${need} to mark</span>` : ''}`;
   let body;
   if (!sl.length) body = '<p class="mut">No devotees in this time.</p>';
   else body = `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time taken</th><th>Mistakes</th><th>Remarks</th></tr>${sl.map(z => ['Done', 'Now'].includes(z.status)
-    ? `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td>${tkn(z)}</td><td><input id="mk_${z.id}" type="number" inputmode="numeric" min="0" style="width:90px" value="${esc(z.mistakes)}"></td><td><input id="rm_${z.id}" style="min-width:200px" maxlength="200" value="${esc(z.remark)}"></td></tr>`
-    : `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td></td><td colspan="2" class="mut">${SLL[z.status] || z.status}</td></tr>`).join('')}</table></div>
-    <button class="ok" onclick="saveMarks('${s.id}','${c.id}')">Save</button>`;
+    ? `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td>${tkn(z)}</td><td><input id="mk_${z.id}" type="number" inputmode="numeric" min="0" style="width:90px" value="${esc(z.mistakes)}"></td><td><input id="rm_${z.id}" style="min-width:200px" maxlength="200" placeholder="required" value="${esc(z.remark)}">${naBtn(z)}</td></tr>`
+    : `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td></td><td colspan="2" class="mut">${SLL[z.status] || z.status}${z.status === 'Scheduled' ? '<br>' + naBtn(z) : ''}</td></tr>`).join('')}</table></div>
+    <button class="ok" onclick="saveMarks('${s.id}','${c ? c.id : 'x'}')">Save</button>`;
   return `<details><summary>${title}</summary>${body}</details>`;
 }
-function saveMarks(sid, cid) {
-  const s = S.sessions.find(x => x.id == sid), c = s.mine.find(x => x.id == cid);
-  const items = (s.tslots || []).filter(z => tmn(z.pstart) >= tmn(c.start) && tmn(z.pend) <= tmn(c.end) && $('mk_' + z.id))
-    .map(z => ({ slotId: z.id, mistakes: $('mk_' + z.id).value.trim(), remark: $('rm_' + z.id).value.trim() })).filter(i => i.mistakes !== '');
-  if (!items.length) return msg('Please type the number of mistakes for at least one devotee', 1);
+function saveMarks(sid, scope) {
+  const s = S.sessions.find(x => x.id == sid), c = scope === 'x' ? null : (s.mine || []).find(x => x.id == scope);
+  const items = []; let bad = '';
+  blockList(s, c).forEach(z => {
+    const a = $('mk_' + z.id), b = $('rm_' + z.id);
+    if (!a || !b) return;
+    const m = a.value.trim(), r = b.value.trim();
+    if (m === '' && r === '') return;
+    if (m === '' || r === '') { bad = bad || z.roll; return; }
+    items.push({ slotId: z.id, mistakes: m, remark: r });
+  });
+  if (bad) return msg('Please fill both the number of mistakes and the remark for ' + bad + '. Nothing was saved.', 1);
+  if (!items.length) return msg('Please type the number of mistakes and a remark for at least one devotee', 1);
   call('markMany', { items });
 }
 function vMineV() {
@@ -382,16 +406,30 @@ const dmin = l => l.sat && l.dat ? tmn(l.dat) - tmn(l.sat) : null;
 const taken = l => { const m = dmin(l); return m === null ? '' : (m < 1 ? 'under 1 min' : m + ' min'); };
 const tkn = l => l.sat ? t12(l.sat) + (l.dat ? ' to ' + t12(l.dat) + ' (' + taken(l) + ')' : ' (on now)') : '';
 const rbtn = l => `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="vRemark('${l.id}')">${l.vremark ? 'Edit remark' : 'Remark'}</button>`;
+const tbtn = l => `<button class="${l.tneed ? 'bad' : 'ghost'}" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="pickTeacher('${l.id}')">${l.tneed ? 'Choose teacher' : 'Change teacher'}</button>`;
 function slotRow(l, ro) {
-  const can = !ro && (l.ready || isAd());
+  const duty = isAd() || S.user.role === 'Zoom Volunteer';
+  const can = !ro && duty && (l.ready || isAd());
   const b = (!can ? '' : l.status === 'Scheduled' ? sbtn(l.id, 'Now', 'Start', 'ok') + sbtn(l.id, 'Done', 'Done', '') + sbtn(l.id, 'Missed', 'Missed', 'bad')
     : l.status === 'Now' ? sbtn(l.id, 'Done', 'Done', 'ok') + sbtn(l.id, 'Missed', 'Missed', 'bad')
-    : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '') + (!ro && ['Now', 'Done', 'Missed'].includes(l.status) ? rbtn(l) : '');
+    : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '')
+    + (!ro && duty && ['Now', 'Done', 'Missed'].includes(l.status) ? rbtn(l) : '')
+    + (!ro && duty && (['Scheduled', 'Now', 'Done'].includes(l.status) || l.tneed) ? tbtn(l) : '');
   const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
   const act = l.sat ? `<br><span class="mut">Actual ${tkn(l)}</span>` : '';
-  const who = l.status === 'Done' && (l.teacher || l.volunteer) ? `<br><span class="mut">${l.teacher ? 'Teacher: ' + esc(l.teacher) : ''}${l.teacher && l.volunteer ? ' | ' : ''}${l.volunteer ? 'Volunteer: ' + esc(l.volunteer) : ''}</span>` : '';
+  const live = ['Scheduled', 'Now', 'Done'].includes(l.status);
+  const who = l.tneed ? '<br><span style="color:var(--bad);font-weight:600">Teacher needed</span>'
+    : live && (l.teacher || (l.status === 'Done' && l.volunteer)) ? `<br><span class="mut">${l.teacher ? 'Teacher: ' + esc(l.teacher) : ''}${l.teacher && l.status === 'Done' && l.volunteer ? ' | ' : ''}${l.status === 'Done' && l.volunteer ? 'Volunteer: ' + esc(l.volunteer) : ''}</span>` : '';
   const vr = l.vremark ? `<br><span class="mut">Volunteer remark: ${esc(l.vremark)}</span>` : '';
   return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
+}
+async function pickTeacher(id) {
+  let sl = null, ss = null;
+  S.sessions.forEach(s => (s.slots || []).forEach(l => { if (l.id === id) { sl = l; ss = s; } }));
+  const list = (S.teachers || []).filter(t => { const c = devCourses({ course: t.course }); return !c.length || c.includes(ss.course); });
+  if (!list.length) return msg('No teacher is available for this course.', 1);
+  const v = await ask('Which teacher conducted ' + sl.roll + ' ' + sl.name + '? The devotee then appears under that teacher.', { options: list.map(t => ({ v: t.id, t: t.name })), ok: 'Assign' });
+  if (v) await call('setTeacher', { slotId: id, teacherId: v });
 }
 async function vRemark(id) {
   let cur = '';
@@ -465,16 +503,17 @@ function setSlot(id, st) {
 // ---------- Admin ----------
 function covTable(s, rn, label) {
   const l = (s.covers || []).filter(c => c.role === rn).sort((a, b) => a.start.localeCompare(b.start));
-  return `<b>${label}</b>` + (l.length ? `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Name</th><th>From</th><th>To</th><th>Action</th></tr>${l.map(c => `<tr><td>${esc(c.name)}</td><td>${t12(c.start)}</td><td>${t12(c.end)}</td><td>${['Completed', 'Cancelled'].includes(s.status) ? '' : `<button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Remove</button>`}</td></tr>`).join('')}</table></div>` : '<p class="mut" style="margin:4px 0 10px">Not yet confirmed</p>');
+  return `<b>${label}</b>` + (l.length ? `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Name</th><th>From</th><th>To</th><th>Action</th></tr>${l.map(c => `<tr><td>${esc(c.name)}</td><td>${t12(c.start)}</td><td>${t12(c.end)}</td><td>${(['Completed', 'Cancelled'].includes(s.status) || !isAd()) ? '' : `<button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Remove</button>`}</td></tr>`).join('')}</table></div>` : '<p class="mut" style="margin:4px 0 10px">Not yet confirmed</p>');
 }
 function vAdmin() {
   if (!S.sessions.length) { $('v').innerHTML = '<div class="card">No sessions yet. Use "Create session".</div>'; return; }
+  const full = isAd();
   const card = s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
     ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], ['Teacher and volunteer cover', s.ready >= s.n ? 'All devotee slots' : s.ready ? 'Some devotee slots' : 'No devotee slots yet'], ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
     ${covTable(s, 'Teacher', 'Teachers')}${covTable(s, 'Volunteer', 'Zoom Volunteers')}
     ${s.status === 'Cancelled' ? '' : progress(s) + report(s, s.slots, true)}
-    <details><summary>Admin options</summary>
-      <p class="mut" style="margin:6px 0">Session status changes by itself. Use these only for special cases.</p>
+    <details><summary>${full ? 'Admin options' : 'Options'}</summary>
+      ${full ? `<p class="mut" style="margin:6px 0">Session status changes by itself. Use these only for special cases.</p>
       ${['Cancelled', 'Completed'].includes(s.status) ? `<button class="ghost" onclick="sact('${s.id}','reopen','Reopen this session?')">Reopen session</button>`
         : `<button class="ghost" onclick="sact('${s.id}','complete','Mark this session as completed?')">Mark as completed</button><button class="ghost" onclick="sact('${s.id}','cancel','Cancel this session?')">Cancel session</button>`}
       <label>Zoom link for this session only (empty = course link)</label><input id="z_${s.id}" value="${esc(s.zoom)}" placeholder="https://zoom.us/j/...">
@@ -482,20 +521,20 @@ function vAdmin() {
       <label>YouTube link for this session only (optional)</label><input id="y_${s.id}" value="${esc(s.youtube)}" placeholder="https://www.youtube.com/live/...">
       <button onclick="call('setYoutube',{id:'${s.id}',youtube:$('y_${s.id}').value.trim()}).then(ok=>ok&&msg('YouTube link saved'))">Save YouTube link</button>
       <button class="ghost" onclick="call('findYoutube',{id:'${s.id}'})">Find link from YouTube</button>
-      <p class="mut" style="margin:6px 0">The video title should start with: ${esc(ttl2(s))}</p><br>
+      <p class="mut" style="margin:6px 0">The video title should start with: ${esc(ttl2(s))}</p><br>` : ''}
       ${['Completed', 'Cancelled'].includes(s.status) ? '' : `${s.started ? '' : `<b>Change the session date and times</b>
         <label>Date</label><input id="sd_${s.id}" type="date" value="${esc(s.date)}">
         <label>Start time</label>${tin('st_' + s.id, s.start)}
         <label>End time (if you only change the start time, leave this as it is and it moves along)</label>${tin('en_' + s.id, s.end)}
         <button onclick="chTime('${s.id}')">Save date and times</button><br>`}<label>Minutes for each devotee</label><input id="pe_${s.id}" type="number" inputmode="numeric" min="1" max="240" value="${s.per}">
         <button onclick="call('setPer',{id:'${s.id}',per:$('pe_${s.id}').value})">Save minutes</button>
-        <label>Add a devotee to this session</label><select id="ad_${s.id}"><option value="">-- Select devotee --</option>${S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && devCourses(u).includes(s.course) && !(s.slots || []).some(x => x.roll === u.mobile)).map(u => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.mobile)})</option>`).join('')}</select>
+        ${full ? `<label>Add a devotee to this session</label><select id="ad_${s.id}"><option value="">-- Select devotee --</option>${S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && devCourses(u).includes(s.course) && !(s.slots || []).some(x => x.roll === u.mobile)).map(u => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.mobile)})</option>`).join('')}</select>
         <button onclick="addDev('${s.id}')">Add devotee</button>
         ${missingDev(s).length ? `<button class="ghost" onclick="addAll('${s.id}')">Add all missing devotees (${missingDev(s).length})</button>` : ''}
-        ${inactiveSlots(s).length ? `<button class="ghost" onclick="dropInact('${s.id}')">Cancel slots of inactive devotees (${inactiveSlots(s).length})</button>` : ''}<br>`}
+        ${inactiveSlots(s).length ? `<button class="ghost" onclick="dropInact('${s.id}')">Cancel slots of inactive devotees (${inactiveSlots(s).length})</button>` : ''}` : ''}<br>`}
       <button class="ghost" onclick="copyTimes('${s.id}')">Copy devotee timings</button>
       <button class="ghost" onclick="waS('${s.id}')">Share on WhatsApp</button>
-      <button class="bad" onclick="delS('${s.id}')">Delete session</button></details>
+      ${full ? `<button class="bad" onclick="delS('${s.id}')">Delete session</button>` : ''}</details>
     ${s.status === 'Cancelled' ? '' : cons(s)}</div>`;
   // cancelled sessions are kept in a closed section so old test records do not confuse the live ones
   const sorted = S.sessions.slice().sort((x, y) => byDate(y, x));
@@ -533,10 +572,13 @@ async function addAll(id) {
   const s = S.sessions.find(x => x.id == id), n = missingDev(s).length;
   if (await ask('Add all ' + n + ' devotees who have this course but no slot yet, at the end of this session?', { ok: 'Add all' })) await call('addMissing', { id });
 }
-function addDev(id) {
+async function addDev(id) {
   const v = $('ad_' + id).value;
   if (!v) return msg('Please select a devotee', 1);
-  call('addDevotee', { id, userId: v });
+  const s = S.sessions.find(x => x.id == id);
+  let reason = '';
+  if (s.ruled) { reason = await ask('Reason for adding this devotee (needed when she is not eligible for this session)', { input: true, max: 200, ok: 'Add' }); if (reason === null) return; }
+  call('addDevotee', { id, userId: v, reason: (reason || '').trim() });
 }
 function waS(id) {
   const s = S.sessions.find(x => x.id == id);
@@ -582,11 +624,29 @@ function courseRules() {
     if (last.type) $('rtype').value = last.type;
   }
 }
+let prevKey = '', prevInfo = null, prevT = null;
 function prevS() {
-  const c = $('rc').value, st = pt($('rst').value), per = +$('rper').value, cnt = +$('rcnt').value;
-  const tot = S.users.filter(u => u.role === 'Devotee' && u.status === 'Active' && devCourses(u).includes(c)).length;
-  let t = tot ? '' : 'No devotees found for this course.';
-  if (tot && st && per > 0) { const e = tmn(st) + (cnt > 0 ? Math.min(cnt, tot) : tot) * per; t = 'The session will end at about ' + t12(f24(Math.floor(e / 60) % 24, e % 60)) + (e > 1439 ? ' (too late, past midnight)' : '') + '.'; }
+  const c = $('rc').value, tp = $('rtype').value, ls = +$('rles').value, st = pt($('rst').value), per = +$('rper').value, cnt = +$('rcnt').value;
+  const key = c + '|' + tp + '|' + ls;
+  if (key !== prevKey) {
+    prevKey = key; prevInfo = null; clearTimeout(prevT);
+    if (c && ls > 0) prevT = setTimeout(async () => {
+      try {
+        const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'previewSession', course: c, type: tp, lesson: ls }, cred)) });
+        const j = await r.json();
+        if (j.ok && j.preview && prevKey === key) { prevInfo = j.preview; prevS(); }
+      } catch (e) {}
+    }, 400);
+  }
+  const p = prevInfo;
+  let t = '';
+  if (p && p.blocked) t = p.blocked;
+  else if (p) {
+    t = p.eligible + ' devotees will get a slot' + (p.notEligible ? '; ' + p.notEligible + ' are not eligible (they can request a slot with a reason)' : '') + '. ';
+    const n = cnt > 0 ? Math.min(cnt, p.eligible) : p.eligible;
+    if (p.eligible && st && per > 0) { const e = tmn(st) + n * per; t += 'The session will end at about ' + t12(f24(Math.floor(e / 60) % 24, e % 60)) + (e > 1439 ? ' (too late, past midnight)' : '') + '.'; }
+    else if (!p.eligible) t += 'Nobody is eligible yet.';
+  }
   $('rpv').textContent = t;
 }
 async function reqS() {
@@ -601,15 +661,23 @@ async function reqS() {
 function reqOpenCard() {
   const l = S.reqOpen || [];
   if (!l.length) return '';
-  return `<div class="card"><h3>Sessions you can ask to join</h3><p class="mut">You are enrolled in these courses but you have no slot yet. Ask for a slot: a volunteer will approve it, and your time will be at the end of the list.</p>${l.map(q => `<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:6px"><b>${esc(ttl(q))}</b>${kv([['Date', dtf(q.date)], ['Session time', rng(q.start, q.end)]])}${q.rstatus === 'Pending' ? `<span class="badge">Request sent. Waiting for approval</span><br><button class="ghost" onclick="reqCancel('${q.rid}')">Cancel request</button>` : q.rstatus === 'Rejected' ? `<span class="badge No">Not approved</span>${q.rnote ? '<div class="mut">' + esc(q.rnote) + '</div>' : ''}` : `<button class="ok" onclick="reqSlot('${q.id}')">Request a slot</button>`}</div>`).join('')}</div>`;
+  return `<div class="card"><h3>Sessions you can ask to join</h3><p class="mut">You are enrolled in these courses but you have no slot yet. Ask for a slot and give the reason: the coordinator will decide it, and your time will be at the end of the list.</p>${l.map(q => `<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:6px"><b>${esc(ttl(q))}</b>${kv([['Date', dtf(q.date)], ['Session time', rng(q.start, q.end)]])}${q.rstatus === 'Pending' ? `<span class="badge">Request sent. Waiting for approval</span><br><button class="ghost" onclick="reqCancel('${q.rid}')">Cancel request</button>` : q.rstatus === 'Rejected' ? `<span class="badge No">Not approved</span>${q.rnote ? '<div class="mut">' + esc(q.rnote) + '</div>' : ''}` : `<button class="ok" onclick="reqSlot('${q.id}')">Request a slot</button>`}</div>`).join('')}</div>`;
 }
-const reqSlot = id => call('reqSlot', { id });
+async function reqSlot(id) {
+  const q = (S.reqOpen || []).find(x => x.id === id);
+  const text = q.type === 'IP' ? 'Why did you miss the one on one session of ' + lessonLabel(q.course, q.lesson) + '? (required)'
+    : q.type === 'One on one session' && q.lesson > 1 ? 'Why did you miss the IP session of ' + lessonLabel(q.course, q.lesson - 1) + '? (required)' : 'Why do you need a slot in this session? (required)';
+  const r = await ask(text, { input: true, max: 200, ok: 'Send request' });
+  if (r === null) return;
+  if (r.trim().length < 3) return msg('Please write the reason.', 1);
+  await call('reqSlot', { id, reason: r.trim() });
+}
 async function reqCancel(rid) { if (await ask('Cancel your request?')) await call('reqCancel', { reqId: rid }); }
 function reqCard() {
   const l = S.reqs || [];
   if (!l.length) return '';
   return `<div class="card"><h3>Slot requests (${l.length})</h3><p class="mut">These devotees are not in the session and ask to join. Approving adds the devotee at the end of the list and extends the session.</p>
-    <div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Session</th><th>Action</th></tr>${l.map(q => `<tr><td><b>${esc(q.roll)}</b> ${esc(q.name)}</td><td>${esc(ttl(q))}<br><span class="mut">${dtf(q.date)}, ${rng(q.start, q.end)}</span></td><td><button class="ok" style="margin:0 6px 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',true)">Approve</button><button class="bad" style="margin:0 0 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',false)">Reject</button></td></tr>`).join('')}</table></div>
+    <div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Session</th><th>Action</th></tr>${l.map(q => `<tr><td><b>${esc(q.roll)}</b> ${esc(q.name)}<br><span class="mut">Reason: ${esc(q.reason || '')}</span></td><td>${esc(ttl(q))}<br><span class="mut">${dtf(q.date)}, ${rng(q.start, q.end)}</span></td><td><button class="ok" style="margin:0 6px 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',true)">Approve</button><button class="bad" style="margin:0 0 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',false)">Reject</button></td></tr>`).join('')}</table></div>
     ${l.length > 1 ? `<button class="ok" onclick="reqAll()">Approve all (${l.length})</button>` : ''}</div>`;
 }
 async function reqDec(id, yes) {
@@ -646,8 +714,8 @@ function vDevotee() {
 }
 
 // the roles of one person are ticked here; each role has its own courses (for example Teacher for the Gita, Volunteer for Narayaneeyam)
-const roleBoxes = u => !['Devotee', 'Teacher', 'Zoom Volunteer'].includes(u.role) ? '' :
-  `<div style="margin-top:6px"><b>Roles of this person</b>${['Devotee', 'Teacher', 'Zoom Volunteer'].map(r => `<label style="font-weight:400;margin-top:2px"><input type="checkbox" style="width:auto;margin-right:8px" ${S.users.some(x => x.person === u.person && x.role === r && x.status === 'Active') ? 'checked' : ''} onchange="togRole('${u.id}','${r}',this)">${r}</label>`).join('')}</div>`;
+const roleBoxes = u => !['Devotee', 'Teacher', 'Zoom Volunteer', 'Coordinator'].includes(u.role) ? '' :
+  `<div style="margin-top:6px"><b>Roles of this person</b>${['Devotee', 'Teacher', 'Zoom Volunteer', 'Coordinator'].map(r => `<label style="font-weight:400;margin-top:2px"><input type="checkbox" style="width:auto;margin-right:8px" ${S.users.some(x => x.person === u.person && x.role === r && x.status === 'Active') ? 'checked' : ''} onchange="togRole('${u.id}','${r}',this)">${r}</label>`).join('')}</div>`;
 async function togRole(userId, role, el) {
   const u = S.users.find(x => x.id === userId), pr = S.users.filter(x => x.person === u.person), has = pr.find(x => x.role === role), x = { userId, role, on: el.checked };
   if (el.checked && !has) {
@@ -787,7 +855,7 @@ async function syncLive() {
 // Volunteers refresh every 30 seconds and devotees every 90 seconds (this keeps the progress and times up to date)
 let pollAt = 0;
 setInterval(async () => {
-  if (!cred || !S || busy || slotPending > 0 || !['Devotee', 'Zoom Volunteer', 'Teacher'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
+  if (!cred || !S || busy || slotPending > 0 || !['Devotee', 'Zoom Volunteer', 'Teacher', 'Coordinator'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
   if (S.user.role === 'Devotee' && Date.now() - pollAt < 85000) return;
   pollAt = Date.now();
   try {
