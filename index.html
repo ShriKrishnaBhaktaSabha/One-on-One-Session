@@ -450,14 +450,15 @@ function slotRow(l, ro) {
     : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '')
     + (!ro && duty && ['Now', 'Done', 'Missed'].includes(l.status) ? rbtn(l) : '')
     + (!ro && duty && (['Scheduled', 'Now', 'Done'].includes(l.status) || l.tneed) ? tbtn(l) : '')
-    + (!ro && isAd() && String(l.mistakes || '') !== '' ? rsbtn(l) : '');
+    + (!ro && isAd() && String(l.mistakes || '') !== '' ? rsbtn(l) : '')
+    + (!ro && isAd() && l.swapped && l.status === 'Scheduled' ? `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="swapUndo('${l.id}')">Undo swap</button>` : '');
   const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
   const act = l.sat ? `<br><span class="mut">Actual ${tkn(l)}</span>` : '';
   const live = ['Scheduled', 'Now', 'Done'].includes(l.status);
   const who = l.tneed ? '<br><span style="color:var(--bad);font-weight:600">Teacher needed</span>'
     : live && (l.teacher || (l.status === 'Done' && l.volunteer)) ? `<br><span class="mut">${l.teacher ? 'Teacher: ' + esc(l.teacher) : ''}${l.teacher && l.status === 'Done' && l.volunteer ? ' | ' : ''}${l.status === 'Done' && l.volunteer ? 'Volunteer: ' + esc(l.volunteer) : ''}</span>` : '';
   const vr = l.vremark ? `<br><span class="mut">Volunteer remark: ${esc(l.vremark)}</span>` : '';
-  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.pst || '')}</td><td>${esc(l.one || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
+  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}${l.swapped ? `<br><span class="mut">Swapped with ${esc(l.swapped)}</span>` : ''}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.pst || '')}</td><td>${esc(l.one || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
 }
 async function pickTeacher(id) {
   let sl = null, ss = null;
@@ -484,15 +485,15 @@ function report(s, list, marks) {
   const sp = actualSpan(sl), dn = sl.filter(x => dmin(x) !== null), avg = dn.length ? dn.reduce((t, x) => t + dmin(x), 0) / dn.length : null;
   const over = sp && sp.b !== null ? sp.b - tmn(s.end) : null;
   const sum = `<p class="mut" style="margin:6px 0">Planned: ${rng(s.start, s.end)}.${sp ? ` Actual: ${t12(hmm(sp.a))}${sp.b !== null ? ' to ' + t12(hmm(sp.b)) : ' (still running)'}${over > 0 ? ' (' + over + ' min later than planned)' : ''}.` : ''}${avg !== null ? ` Average per devotee: ${avg.toFixed(1)} min (${dn.length} devotees). Times are to the nearest minute.` : ''}</p>`;
-  const row = x => `<tr><td><b>${esc(x.roll)}</b></td><td>${esc(x.name)}</td><td>${esc(['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher)}</td><td>${esc(x.volunteer)}</td><td>${rng(x.pstart, x.pend)}</td><td>${x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : ''}</td><td>${taken(x)}</td><td>${SLL[x.status] || x.status}</td>${marks ? `<td>${esc(x.mistakes || '')}</td><td>${esc(x.pst || '')}</td><td>${esc(x.one || '')}</td><td>${esc(x.remark || '')}</td>` : ''}<td>${esc(x.vremark || '')}</td></tr>`;
+  const row = x => `<tr><td><b>${esc(x.roll)}</b></td><td>${esc(x.name)}${x.swapped ? ` <span class="mut">(swapped with ${esc(x.swapped)})</span>` : ''}</td><td>${esc(['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher)}</td><td>${esc(x.volunteer)}</td><td>${rng(x.pstart, x.pend)}</td><td>${x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : ''}</td><td>${taken(x)}</td><td>${SLL[x.status] || x.status}</td>${marks ? `<td>${esc(x.mistakes || '')}</td><td>${esc(x.pst || '')}</td><td>${esc(x.one || '')}</td><td>${esc(x.remark || '')}</td>` : ''}<td>${esc(x.vremark || '')}</td></tr>`;
   return `<details><summary>Session report</summary>${sum}<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Teacher</th><th>Volunteer</th><th>Planned</th><th>Actual</th><th>Taken</th><th>Status</th>${marks ? '<th>Mistakes</th><th>PST</th><th>1-1</th><th>Teacher remark</th>' : ''}<th>Volunteer remark</th></tr>${sl.map(row).join('')}</table></div>
     <button class="ghost" onclick="copyReport('${s.id}')">Copy report</button></details>`;
 }
 function copyReport(id) {
   const s = S.sessions.find(x => x.id == id), marks = isAd() || S.user.role === 'Teacher';
   const sl = (s.slots && s.slots.length ? s.slots : s.tslots || []).slice().sort((a, b) => a.order - b.order);
-  const head = ['Roll No', 'Name', 'Teacher', 'Volunteer', 'Planned', 'Actual', 'Minutes', 'Status'].concat(marks ? ['Mistakes', 'Eligible PST', 'Eligible 1-1', 'Teacher remark'] : [], ['Volunteer remark']);
-  const t = [ttl(s) + ' | ' + dtf(s.date), head.join('\t')].concat(sl.map(x => [x.roll, x.name, ['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher, x.volunteer, rng(x.pstart, x.pend), x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : '', dmin(x) === null ? '' : dmin(x), SLL[x.status] || x.status].concat(marks ? [x.mistakes || '', x.pst || '', x.one || '', x.remark || ''] : [], [x.vremark || '']).join('\t'))).join('\n');
+  const head = ['Roll No', 'Name', 'Teacher', 'Volunteer', 'Planned', 'Actual', 'Minutes', 'Status'].concat(marks ? ['Mistakes', 'Eligible PST', 'Eligible 1-1', 'Teacher remark'] : [], ['Volunteer remark', 'Swapped with']);
+  const t = [ttl(s) + ' | ' + dtf(s.date), head.join('\t')].concat(sl.map(x => [x.roll, x.name, ['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher, x.volunteer, rng(x.pstart, x.pend), x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : '', dmin(x) === null ? '' : dmin(x), SLL[x.status] || x.status].concat(marks ? [x.mistakes || '', x.pst || '', x.one || '', x.remark || ''] : [], [x.vremark || '', x.swapped || '']).join('\t'))).join('\n');
   navigator.clipboard.writeText(t).then(() => msg('Copied. You can paste it in Excel or WhatsApp.'), () => msg('Could not copy. Please try again.', 1));
 }
 const slotTable = (list, ro) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isAd() ? '<th>Mistakes</th><th>PST</th><th>1-1</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(l => slotRow(l, ro)).join('')}</table></div>`;
@@ -722,6 +723,27 @@ async function reqDec(id, yes) {
   if (n !== null) await call('reqDecide', { reqId: id, approve: false, note: n.trim() });
 }
 async function reqAll() { if (await ask('Approve all ' + (S.reqs || []).length + ' requests? The devotees are added at the end of their sessions.', { ok: 'Approve all' })) await call('reqApproveAll'); }
+// swapping a slot with another devotee (both agreed): only before the session starts
+function swapBlock(s) {
+  const w = (s.my || {}).swap;
+  if (!w) return '';
+  let h = '';
+  if (w.swapWith) h += `<p class="mut">You swapped your slot with ${esc(w.swapWith)}.</p>`;
+  (w.sIn || []).forEach(q => { h += `<div style="border-top:1px solid var(--line);margin-top:8px;padding-top:6px"><b>${esc(q.name)} (${esc(q.roll)})</b> asks to swap slots with you: you would move from ${t12(q.myStart)} to ${t12(q.hisStart)}.<br><button class="ok" onclick="swapAns('${q.id}',true)">Accept</button><button class="bad" onclick="swapAns('${q.id}',false)">Decline</button></div>`; });
+  if (w.sOut) h += `<p class="mut">Swap request sent to ${esc(w.sOut.name)} (${esc(w.sOut.roll)}), whose slot is at ${t12(w.sOut.start)}. Waiting for her answer.</p><button class="ghost" onclick="swapCancel('${w.sOut.id}')">Cancel request</button>`;
+  else if (w.canSwap && !(w.sIn || []).length) h += `<br><button class="ghost" onclick="swapAsk('${s.id}')">Swap my slot</button>`;
+  return h;
+}
+async function swapAsk(sid) {
+  const v = await ask('Roll number of the devotee you have agreed to swap with (for example SN0123). She has to accept your request.', { input: true, max: 15, ok: 'Send request' });
+  if (v && v.trim()) await call('swapRequest', { id: sid, target: v.trim() });
+}
+async function swapAns(id, yes) {
+  if (yes && !(await ask('Accept the swap? Your time will change to the other devotee\'s time.', { ok: 'Accept' }))) return;
+  await call('swapAnswer', { swapId: id, accept: yes });
+}
+async function swapCancel(id) { if (await ask('Cancel your swap request?')) await call('swapCancel', { swapId: id }); }
+async function swapUndo(id) { if (await ask('Undo this swap? Both devotees go back to their own slots.', { ok: 'Undo swap' })) await call('swapUndo', { slotId: id }); }
 async function devNo(id) { if (await ask('Mark Not Available for this session?')) { if (await call('devSlot', { id, resp: 'No' })) msg('Noted. You are marked Not Available for this session.'); } }
 function devYes(id) { call('devSlot', { id, resp: 'Yes' }).then(ok => ok && msg('Thank you. You are available again.')); }
 function devProg(s) {
@@ -745,7 +767,7 @@ function vDevotee() {
       ${future ? '' : devProg(s)}
       ${mst === 'Scheduled' && !s.started && !done ? `<button class="bad" onclick="devNo('${s.id}')">Not Available</button>` : ''}
       ${mst === 'Not Available' && !s.started && !done ? `<button class="ok" onclick="devYes('${s.id}')">I am available</button>` : ''}
-      ${s.started && !done && (mst === 'Scheduled' || mst === 'Not Available') ? '<p class="mut">The session has started, so your availability can no longer be changed.</p>' : ''}</div>`;
+      ${s.started && !done && (mst === 'Scheduled' || mst === 'Not Available') ? '<p class="mut">The session has started, so your availability can no longer be changed.</p>' : ''}${swapBlock(s)}</div>`;
   }).join('') : '<div class="card">No session is scheduled for you right now. Please check again later.</div>';
 }
 
@@ -892,7 +914,7 @@ async function syncLive() {
 let pollAt = 0;
 setInterval(async () => {
   if (!cred || !S || busy || slotPending > 0 || !['Devotee', 'Zoom Volunteer', 'Teacher', 'Coordinator'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
-  if (S.user.role === 'Devotee' && Date.now() - pollAt < 85000) return;
+  if (S.user.role === 'Devotee' && Date.now() - pollAt < 25000) return;
   pollAt = Date.now();
   try {
     const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'poll', ver: S.ver || '' }, cred)) });
