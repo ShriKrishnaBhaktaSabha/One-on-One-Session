@@ -67,9 +67,12 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 // typed (not yet saved) mistakes and remarks are kept when the screen redraws
 function keepInputs(draw) {
   const keep = {};
-  document.querySelectorAll('[id^="mk_"],[id^="rm_"],[id^="lk_"],[id^="lr_"]').forEach(e => { if (e.value !== e.defaultValue) keep[e.id] = e.value; });   // only what was really typed
+  document.querySelectorAll('[id^="mk_"],[id^="rm_"],[id^="lk_"],[id^="lr_"],[id^="lp_"],[id^="lo_"],[id^="mp_"],[id^="mo_"],[id^="pk_"],[id^="pr_"],[id^="pp_"],[id^="po_"]').forEach(e => {
+    if (e.type === 'checkbox') { if (e.checked !== e.defaultChecked) keep[e.id] = e.checked; }
+    else if (e.value !== e.defaultValue) keep[e.id] = e.value;   // only what was really typed
+  });
   draw();
-  Object.keys(keep).forEach(k => { const e = document.getElementById(k); if (e && keep[k] !== e.value) e.value = keep[k]; });
+  Object.keys(keep).forEach(k => { const e = document.getElementById(k); if (!e) return; if (e.type === 'checkbox') e.checked = keep[k]; else if (keep[k] !== e.value) e.value = keep[k]; });
 }
 function msg(t, bad) {
   $('poptxt').textContent = t; $('popbox').className = bad ? 'bad' : '';
@@ -322,7 +325,7 @@ function vMineT() {
   const rc = [];
   S.sessions.filter(s => s.course === mineCourse).forEach(s => (s.mine || []).forEach(c => rc.push({ s, c })));
   rc.sort((x, y) => (x.s.date + x.c.start).localeCompare(y.s.date + y.c.start));
-  $('v').innerHTML = `${liveMarks()}<div class="card"><h3>My slots</h3><label for="mc">Course</label>
+  $('v').innerHTML = `${liveMarks()}${poolCards()}<div class="card"><h3>My slots</h3><label for="mc">Course</label>
     <select id="mc" onchange="mineCourse=this.value;vMine()"><option value="">-- Select course --</option>${S.courses.filter(c => c.active).map(c => `<option ${c.name === mineCourse ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
     ${mineCourse ? (rc.length ? `<div style="overflow-x:auto"><table class="tb"><tr><th>Date</th><th>Lesson</th><th>Start Time</th><th>End Time</th><th>Action</th></tr>
       ${rc.map(x => `<tr><td>${dtf(x.s.date)}</td><td>${esc(lessonLabel(x.s.course, x.s.lesson))}</td><td>${t12(x.c.start)}</td><td>${t12(x.c.end)}</td><td>${['Completed', 'Cancelled'].includes(x.s.status) || x.c.past ? ''
@@ -337,43 +340,70 @@ const naBtn = (z, st) => `<button class="ghost" style="margin:4px 0 0;padding:6p
 function liveRow(z) {
   const saved = z.mistakes !== '';
   return `<tr><td><b>${esc(z.roll)}</b> ${esc(z.name)}<br><span class="mut">${z.status === 'Now' ? 'On now' : 'Done'}${z.sat ? ', started ' + t12(z.sat) : ''}</span></td>
-    <td style="white-space:nowrap"><button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',-1)">&minus;</button> <input id="lk_${z.id}" type="number" inputmode="numeric" min="0" placeholder="0" style="width:80px;display:inline-block" value="${esc(z.mistakes)}"> <button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',1)">+</button></td>
-    <td><input id="lr_${z.id}" maxlength="200" placeholder="Remark (required)" style="min-width:150px" value="${esc(z.remark)}"></td>
-    <td><button class="ok" style="margin:0;padding:8px 14px" onclick="saveLive('${z.id}')">${saved ? 'Update' : 'Save'}</button>${saved ? '<div class="mut">Saved: ' + esc(z.mistakes) + '</div>' : ''}<br>${naBtn(z)}</td></tr>`;
+    <td style="white-space:nowrap"><button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',-1)">&minus;</button> <input id="lk_${z.id}" ${NUMATTR} placeholder="0" style="width:80px;display:inline-block" value="${esc(z.mistakes)}"> <button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',1)">+</button></td>
+    <td style="white-space:nowrap">${eligBoxes('lp_', 'lo_', z)}</td>
+    <td><input id="lr_${z.id}" maxlength="200" placeholder="Remark (optional)" style="min-width:150px" value="${esc(z.remark)}"></td>
+    <td><button class="ok" style="margin:0;padding:8px 14px" onclick="saveLive('${z.id}')">${saved ? 'Update' : 'Save'}</button>${saved ? '<div class="mut">Saved: ' + esc(z.mistakes) + '</div>' : ''}</td></tr>`;
 }
+// PST = eligible to become a PST, 1-1 = eligible to become a 1-1 teacher (ticks are saved with the mistakes; not ticked means no)
+const NUMATTR = `type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" oninput="this.value=this.value.replace(/[^0-9]/g,'')"`;   // digits only
+const isNum = v => /^\d{1,2}$/.test(v);
+const eligBoxes = (p1, p2, z) => `<label style="font-weight:400;margin:0;display:block" title="Eligible to become a PST"><input type="checkbox" id="${p1}${z.id}" style="width:auto;margin-right:6px" ${z.pst === 'Yes' ? 'checked' : ''}>PST</label><label style="font-weight:400;margin:0;display:block" title="Eligible to become a 1-1 teacher"><input type="checkbox" id="${p2}${z.id}" style="width:auto;margin-right:6px" ${z.one === 'Yes' ? 'checked' : ''}>1-1</label>`;
 function liveMarks() {
   return S.sessions.filter(s => s.date === S.today && ['Confirmed', 'In Progress'].includes(s.status) && (s.tslots || []).length).map(s => {
     const sl = s.tslots.slice().sort((a, b) => a.order - b.order);
     const list = sl.filter(z => z.status === 'Now').concat(sl.filter(z => z.status === 'Done').reverse().slice(0, 6));
     return `<div class="card"><h3>${esc(ttl(s))}: live marking</h3>` + (list.length
-      ? `<p class="mut">Tap + for each mistake while the devotee reads. The number of mistakes and a remark are both needed. This screen refreshes by itself.</p><div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Mistakes</th><th>Remark</th><th></th></tr>${list.map(liveRow).join('')}</table></div>`
+      ? `<p class="mut">Tap + for each mistake while the devotee reads. The number of mistakes is needed; the remark is optional. Tick PST or 1-1 if she is eligible to become a PST or a 1-1 teacher. This screen refreshes by itself.</p><div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Mistakes</th><th>Eligible</th><th>Remark</th><th></th></tr>${list.map(liveRow).join('')}</table></div>`
       : '<p class="mut">No devotee of yours is on right now. They appear here as soon as the volunteer starts them.</p>') + '</div>';
   }).join('');
 }
-function lkAdd(id, n) { const e = $('lk_' + id); e.value = Math.max(0, (parseInt(e.value, 10) || 0) + n); }
+function lkAdd(id, n) { const e = $('lk_' + id); e.value = Math.min(99, Math.max(0, (parseInt(e.value, 10) || 0) + n)); }
 async function saveLive(id) {
-  const v = $('lk_' + id).value.trim(), r = $('lr_' + id).value.trim();
+  const v = $('lk_' + id).value.trim();
   if (v === '') return msg('Please enter the number of mistakes (0 if none).', 1);
-  if (!r) return msg('Please write a remark.', 1);
-  await call('markMany', { items: [{ slotId: id, mistakes: v, remark: r }], live: true }, true);
+  if (!isNum(v)) return msg('The mistakes must be a number with digits only, for example 2.', 1);
+  await call('markMany', { items: [{ slotId: id, mistakes: v, remark: $('lr_' + id).value.trim(), pst: $('lp_' + id).checked, one: $('lo_' + id).checked }], live: true }, true);
 }
 async function notAtt(id) {
   if (await ask('Did this devotee not attend under your slot? Any mistakes you entered for her are removed, and a volunteer will choose the teacher who conducted her.', { ok: 'Yes, did not attend' })) await call('notAttended', { slotId: id });
 }
+// devotees who are done but not marked yet and were not planned for this teacher: she marks only those she conducted
+function poolCards() {
+  return S.sessions.filter(s => (s.pool || []).length).map(s => `<div class="card"><h3>${esc(ttl(s))}: waiting to be marked</h3>
+    <p class="mut">These devotees are done but nobody has marked them yet. If you conducted a devotee, type her mistakes and save. Leave the others: the teacher who conducted them will mark them. The first teacher who saves a devotee becomes her teacher.</p>
+    <div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Planned teacher</th><th>Mistakes</th><th>Eligible</th><th>Remark</th></tr>${s.pool.slice().sort((a, b) => a.order - b.order).map(z => `<tr><td><b>${esc(z.roll)}</b> ${esc(z.name)}<br><span class="mut">${tkn(z)}</span></td><td>${z.tneed ? 'Teacher needed' : esc(z.teacher || '')}</td>
+      <td><input id="pk_${z.id}" ${NUMATTR} style="width:80px" value=""></td><td style="white-space:nowrap">${eligBoxes('pp_', 'po_', { id: z.id })}</td><td><input id="pr_${z.id}" maxlength="200" placeholder="optional" style="min-width:140px" value=""></td></tr>`).join('')}</table></div>
+    <button class="ok" onclick="savePool('${s.id}')">Save the devotees I conducted</button></div>`).join('');
+}
+function savePool(sid) {
+  const s = S.sessions.find(x => x.id == sid), items = []; let bad = '';
+  (s.pool || []).forEach(z => {
+    const a = $('pk_' + z.id), b = $('pr_' + z.id), p = $('pp_' + z.id), o = $('po_' + z.id);
+    if (!a) return;
+    const m = a.value.trim(), r = b.value.trim();
+    if (m === '' && r === '' && !p.checked && !o.checked) return;
+    if (!isNum(m)) { bad = bad || z.roll; return; }
+    items.push({ slotId: z.id, mistakes: m, remark: r, pst: p.checked, one: o.checked });
+  });
+  if (bad) return msg('Please type the number of mistakes (digits only) for ' + bad + '. Nothing was saved.', 1);
+  if (!items.length) return msg('Please type the number of mistakes for the devotees you conducted.', 1);
+  call('markMany', { items });
+}
 function marksCard(rc) {
   const ex = S.sessions.filter(s => s.course === mineCourse && extraSlots(s).length);
   if (!rc.length && !ex.length) return '';
-  return `<div class="card"><h3>Mistakes and remarks</h3><p class="mut">Both the number of mistakes and a remark are needed for every devotee. If a devotee did not attend under your slot, press "Did not attend under my slot": a volunteer then chooses the teacher who conducted her.</p>${rc.map(x => marksPanel(x.s, x.c)).join('')}${ex.map(s => marksPanel(s, null)).join('')}</div>`;
+  return `<div class="card"><h3>Mistakes and remarks</h3><p class="mut">The number of mistakes is needed for every devotee; the remark is optional. Tick <b>PST</b> or <b>1-1</b> if the devotee is eligible to become a PST or a 1-1 teacher. Mark only the devotees you conducted. Devotees nobody has marked yet are also shown to the other teachers of the session in the card "waiting to be marked".</p>${rc.map(x => marksPanel(x.s, x.c)).join('')}${ex.map(s => marksPanel(s, null)).join('')}</div>`;
 }
 function marksPanel(s, c) {
   const sl = blockList(s, c);
-  const need = sl.filter(z => z.status === 'Done' && (z.mistakes === '' || !z.remark)).length;
+  const need = sl.filter(z => z.status === 'Done' && z.mistakes === '').length;
   const title = `${esc(lessonLabel(s.course, s.lesson))} &middot; ${dtf(s.date)} &middot; ${c ? t12(c.start) + ' to ' + t12(c.end) : 'assigned to you by a volunteer'}${need ? ` <span class="badge No">${need} to mark</span>` : ''}`;
   let body;
   if (!sl.length) body = '<p class="mut">No devotees in this time.</p>';
-  else body = `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time taken</th><th>Mistakes</th><th>Remarks</th></tr>${sl.map(z => ['Done', 'Now'].includes(z.status)
-    ? `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td>${tkn(z)}</td><td><input id="mk_${z.id}" type="number" inputmode="numeric" min="0" style="width:90px" value="${esc(z.mistakes)}"></td><td><input id="rm_${z.id}" style="min-width:200px" maxlength="200" placeholder="required" value="${esc(z.remark)}">${naBtn(z)}</td></tr>`
-    : `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td></td><td colspan="2" class="mut">${SLL[z.status] || z.status}${z.status === 'Scheduled' ? '<br>' + naBtn(z) : ''}</td></tr>`).join('')}</table></div>
+  else body = `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time taken</th><th>Mistakes</th><th>Eligible</th><th>Remarks</th></tr>${sl.map(z => ['Done', 'Now'].includes(z.status)
+    ? `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td>${tkn(z)}</td><td><input id="mk_${z.id}" ${NUMATTR} style="width:90px" value="${esc(z.mistakes)}"></td><td style="white-space:nowrap">${eligBoxes('mp_', 'mo_', z)}</td><td><input id="rm_${z.id}" style="min-width:200px" maxlength="200" placeholder="optional" value="${esc(z.remark)}"></td></tr>`
+    : `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td></td><td colspan="3" class="mut">${SLL[z.status] || z.status}</td></tr>`).join('')}</table></div>
     <button class="ok" onclick="saveMarks('${s.id}','${c ? c.id : 'x'}')">Save</button>`;
   return `<details><summary>${title}</summary>${body}</details>`;
 }
@@ -381,15 +411,15 @@ function saveMarks(sid, scope) {
   const s = S.sessions.find(x => x.id == sid), c = scope === 'x' ? null : (s.mine || []).find(x => x.id == scope);
   const items = []; let bad = '';
   blockList(s, c).forEach(z => {
-    const a = $('mk_' + z.id), b = $('rm_' + z.id);
+    const a = $('mk_' + z.id), b = $('rm_' + z.id), p = $('mp_' + z.id), o = $('mo_' + z.id);
     if (!a || !b) return;
     const m = a.value.trim(), r = b.value.trim();
-    if (m === '' && r === '') return;
-    if (m === '' || r === '') { bad = bad || z.roll; return; }
-    items.push({ slotId: z.id, mistakes: m, remark: r });
+    if (m === '' && r === '' && !p.checked && !o.checked) return;
+    if (!isNum(m)) { bad = bad || z.roll; return; }
+    items.push({ slotId: z.id, mistakes: m, remark: r, pst: p.checked, one: o.checked });
   });
-  if (bad) return msg('Please fill both the number of mistakes and the remark for ' + bad + '. Nothing was saved.', 1);
-  if (!items.length) return msg('Please type the number of mistakes and a remark for at least one devotee', 1);
+  if (bad) return msg('Please type the number of mistakes (digits only) for ' + bad + '. Nothing was saved.', 1);
+  if (!items.length) return msg('Please type the number of mistakes for at least one devotee', 1);
   call('markMany', { items });
 }
 function vMineV() {
@@ -406,6 +436,11 @@ const dmin = l => l.sat && l.dat ? tmn(l.dat) - tmn(l.sat) : null;
 const taken = l => { const m = dmin(l); return m === null ? '' : (m < 1 ? 'under 1 min' : m + ' min'); };
 const tkn = l => l.sat ? t12(l.sat) + (l.dat ? ' to ' + t12(l.dat) + ' (' + taken(l) + ')' : ' (on now)') : '';
 const rbtn = l => `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="vRemark('${l.id}')">${l.vremark ? 'Edit remark' : 'Remark'}</button>`;
+const rsbtn = l => `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="resetMarks('${l.id}')">Reset marks</button>`;
+async function resetMarks(id) {
+  let sl = null; S.sessions.forEach(s => (s.slots || []).forEach(l => { if (l.id === id) sl = l; }));
+  if (await ask('Reset the marks of ' + sl.roll + ' ' + sl.name + '? Her mistakes (' + sl.mistakes + '), ticks and remark are cleared and she goes back to the list of devotees waiting to be marked.', { ok: 'Reset marks' })) await call('resetMarks', { slotId: id });
+}
 const tbtn = l => `<button class="${l.tneed ? 'bad' : 'ghost'}" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="pickTeacher('${l.id}')">${l.tneed ? 'Choose teacher' : 'Change teacher'}</button>`;
 function slotRow(l, ro) {
   const duty = isAd() || S.user.role === 'Zoom Volunteer';
@@ -414,14 +449,15 @@ function slotRow(l, ro) {
     : l.status === 'Now' ? sbtn(l.id, 'Done', 'Done', 'ok') + sbtn(l.id, 'Missed', 'Missed', 'bad')
     : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '')
     + (!ro && duty && ['Now', 'Done', 'Missed'].includes(l.status) ? rbtn(l) : '')
-    + (!ro && duty && (['Scheduled', 'Now', 'Done'].includes(l.status) || l.tneed) ? tbtn(l) : '');
+    + (!ro && duty && (['Scheduled', 'Now', 'Done'].includes(l.status) || l.tneed) ? tbtn(l) : '')
+    + (!ro && isAd() && String(l.mistakes || '') !== '' ? rsbtn(l) : '');
   const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
   const act = l.sat ? `<br><span class="mut">Actual ${tkn(l)}</span>` : '';
   const live = ['Scheduled', 'Now', 'Done'].includes(l.status);
   const who = l.tneed ? '<br><span style="color:var(--bad);font-weight:600">Teacher needed</span>'
     : live && (l.teacher || (l.status === 'Done' && l.volunteer)) ? `<br><span class="mut">${l.teacher ? 'Teacher: ' + esc(l.teacher) : ''}${l.teacher && l.status === 'Done' && l.volunteer ? ' | ' : ''}${l.status === 'Done' && l.volunteer ? 'Volunteer: ' + esc(l.volunteer) : ''}</span>` : '';
   const vr = l.vremark ? `<br><span class="mut">Volunteer remark: ${esc(l.vremark)}</span>` : '';
-  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
+  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}</td>${isAd() ? `<td>${esc(l.mistakes || '')}</td><td>${esc(l.pst || '')}</td><td>${esc(l.one || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
 }
 async function pickTeacher(id) {
   let sl = null, ss = null;
@@ -448,18 +484,18 @@ function report(s, list, marks) {
   const sp = actualSpan(sl), dn = sl.filter(x => dmin(x) !== null), avg = dn.length ? dn.reduce((t, x) => t + dmin(x), 0) / dn.length : null;
   const over = sp && sp.b !== null ? sp.b - tmn(s.end) : null;
   const sum = `<p class="mut" style="margin:6px 0">Planned: ${rng(s.start, s.end)}.${sp ? ` Actual: ${t12(hmm(sp.a))}${sp.b !== null ? ' to ' + t12(hmm(sp.b)) : ' (still running)'}${over > 0 ? ' (' + over + ' min later than planned)' : ''}.` : ''}${avg !== null ? ` Average per devotee: ${avg.toFixed(1)} min (${dn.length} devotees). Times are to the nearest minute.` : ''}</p>`;
-  const row = x => `<tr><td><b>${esc(x.roll)}</b></td><td>${esc(x.name)}</td><td>${esc(['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher)}</td><td>${esc(x.volunteer)}</td><td>${rng(x.pstart, x.pend)}</td><td>${x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : ''}</td><td>${taken(x)}</td><td>${SLL[x.status] || x.status}</td>${marks ? `<td>${esc(x.mistakes || '')}</td><td>${esc(x.remark || '')}</td>` : ''}<td>${esc(x.vremark || '')}</td></tr>`;
-  return `<details><summary>Session report</summary>${sum}<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Teacher</th><th>Volunteer</th><th>Planned</th><th>Actual</th><th>Taken</th><th>Status</th>${marks ? '<th>Mistakes</th><th>Teacher remark</th>' : ''}<th>Volunteer remark</th></tr>${sl.map(row).join('')}</table></div>
+  const row = x => `<tr><td><b>${esc(x.roll)}</b></td><td>${esc(x.name)}</td><td>${esc(['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher)}</td><td>${esc(x.volunteer)}</td><td>${rng(x.pstart, x.pend)}</td><td>${x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : ''}</td><td>${taken(x)}</td><td>${SLL[x.status] || x.status}</td>${marks ? `<td>${esc(x.mistakes || '')}</td><td>${esc(x.pst || '')}</td><td>${esc(x.one || '')}</td><td>${esc(x.remark || '')}</td>` : ''}<td>${esc(x.vremark || '')}</td></tr>`;
+  return `<details><summary>Session report</summary>${sum}<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Teacher</th><th>Volunteer</th><th>Planned</th><th>Actual</th><th>Taken</th><th>Status</th>${marks ? '<th>Mistakes</th><th>PST</th><th>1-1</th><th>Teacher remark</th>' : ''}<th>Volunteer remark</th></tr>${sl.map(row).join('')}</table></div>
     <button class="ghost" onclick="copyReport('${s.id}')">Copy report</button></details>`;
 }
 function copyReport(id) {
   const s = S.sessions.find(x => x.id == id), marks = isAd() || S.user.role === 'Teacher';
   const sl = (s.slots && s.slots.length ? s.slots : s.tslots || []).slice().sort((a, b) => a.order - b.order);
-  const head = ['Roll No', 'Name', 'Teacher', 'Volunteer', 'Planned', 'Actual', 'Minutes', 'Status'].concat(marks ? ['Mistakes', 'Teacher remark'] : [], ['Volunteer remark']);
-  const t = [ttl(s) + ' | ' + dtf(s.date), head.join('\t')].concat(sl.map(x => [x.roll, x.name, ['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher, x.volunteer, rng(x.pstart, x.pend), x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : '', dmin(x) === null ? '' : dmin(x), SLL[x.status] || x.status].concat(marks ? [x.mistakes || '', x.remark || ''] : [], [x.vremark || '']).join('\t'))).join('\n');
+  const head = ['Roll No', 'Name', 'Teacher', 'Volunteer', 'Planned', 'Actual', 'Minutes', 'Status'].concat(marks ? ['Mistakes', 'Eligible PST', 'Eligible 1-1', 'Teacher remark'] : [], ['Volunteer remark']);
+  const t = [ttl(s) + ' | ' + dtf(s.date), head.join('\t')].concat(sl.map(x => [x.roll, x.name, ['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher, x.volunteer, rng(x.pstart, x.pend), x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : '', dmin(x) === null ? '' : dmin(x), SLL[x.status] || x.status].concat(marks ? [x.mistakes || '', x.pst || '', x.one || '', x.remark || ''] : [], [x.vremark || '']).join('\t'))).join('\n');
   navigator.clipboard.writeText(t).then(() => msg('Copied. You can paste it in Excel or WhatsApp.'), () => msg('Could not copy. Please try again.', 1));
 }
-const slotTable = (list, ro) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isAd() ? '<th>Mistakes</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(l => slotRow(l, ro)).join('')}</table></div>`;
+const slotTable = (list, ro) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isAd() ? '<th>Mistakes</th><th>PST</th><th>1-1</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(l => slotRow(l, ro)).join('')}</table></div>`;
 function cons(s) {
   const sl = s.slots || [];
   if (!['Confirmed', 'In Progress'].includes(s.status)) {
