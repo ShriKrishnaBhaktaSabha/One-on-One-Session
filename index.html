@@ -59,7 +59,7 @@ a{color:var(--pri);font-weight:600}
 // 1) Paste your Apps Script Web App URL here after deploying
 const API = 'https://script.google.com/macros/s/AKfycbz8V6ehBJkwTXLtDIBFlxBJJGVPJAf7Cc4yKgbkG7L0Sf7kpx5f0OiPqg_RoewpNrj9/exec';
 
-const APP_VERSION = '2026-12-18.2';   // the same number is in Code.gs; a page with another number asks the person to reload
+const APP_VERSION = '2026-12-18.3';   // the same number is in Code.gs; a page with another number asks the person to reload
 const DUR = [15, 20, 30, 45, 60, 75, 90, 120];
 const ROLES = ['Coordinator', 'Teacher', 'Zoom Volunteer', 'Devotee'];
 let chooseView = null, busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
@@ -448,6 +448,14 @@ async function resetMarks(id) {
   let sl = null; S.sessions.forEach(s => (s.slots || []).forEach(l => { if (l.id === id) sl = l; }));
   if (await ask('Reset the marks of ' + sl.roll + ' ' + sl.name + '? Her marks (mistakes, ticks and remark) are cleared and she goes back to the list of devotees waiting to be marked.', { ok: 'Reset marks' })) await call('resetMarks', { slotId: id });
 }
+// exception: the Admin or Coordinator lets a devotee in a special case choose her own slot
+const exbtn = l => l.exception === 'Yes' ? `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="setExc('${l.id}',false)">Clear exception</button>`
+  : `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="setExc('${l.id}',true)">${l.exception === 'Used' ? 'Allow again' : 'Exception'}</button>`;
+async function setExc(id, on) {
+  let reason = '';
+  if (on) { reason = await ask('Reason for the exception (it is recorded). The devotee will be able to choose her own slot.', { input: true, max: 100, ok: 'Allow' }); if (reason === null) return; if (reason.trim().length < 3) return msg('Please write the reason.', 1); }
+  await call('setException', { slotId: id, on, reason: (reason || '').trim() });
+}
 const tbtn = l => `<button class="${l.tneed ? 'bad' : 'ghost'}" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="pickTeacher('${l.id}')">${l.tneed ? 'Choose teacher' : 'Change teacher'}</button>`;
 function slotRow(l, ro) {
   const duty = isAd() || S.user.role === 'Zoom Volunteer';
@@ -458,6 +466,7 @@ function slotRow(l, ro) {
     + (!ro && duty && ['Now', 'Done', 'Missed'].includes(l.status) ? rbtn(l) : '')
     + (!ro && duty && (['Scheduled', 'Now', 'Done'].includes(l.status) || l.tneed) ? tbtn(l) : '')
     + (!ro && isAd() && l.isMarked ? rsbtn(l) : '')
+    + (!ro && isAc() && l.status === 'Scheduled' ? exbtn(l) : '')
     + (!ro && isAd() && l.swapped && l.status === 'Scheduled' ? `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="swapUndo('${l.id}')">Undo swap</button>` : '');
   const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
   const act = l.sat ? `<br><span class="mut">Actual ${tkn(l)}</span>` : '';
@@ -465,7 +474,7 @@ function slotRow(l, ro) {
   const who = l.tneed ? '<br><span style="color:var(--bad);font-weight:600">Teacher needed</span>'
     : live && (l.teacher || (l.status === 'Done' && l.volunteer)) ? `<br><span class="mut">${l.teacher ? 'Teacher: ' + esc(l.teacher) : ''}${l.teacher && l.status === 'Done' && l.volunteer ? ' | ' : ''}${l.status === 'Done' && l.volunteer ? 'Volunteer: ' + esc(l.volunteer) : ''}</span>` : '';
   const vr = l.vremark ? `<br><span class="mut">Volunteer remark: ${esc(l.vremark)}</span>` : '';
-  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}${l.swapped ? `<br><span class="mut">Swapped with ${esc(l.swapped)}</span>` : ''}</td>${isSa() ? `<td>${esc(l.ini || '')}</td><td>${esc(l.mistakes || '')}</td><td>${esc(l.pst || '')}</td><td>${esc(l.one || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
+  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}${l.exception === 'Yes' ? `<br><span class="badge">May choose her slot${l.exreason ? ': ' + esc(l.exreason) : ''}</span>` : l.exception === 'Used' ? '<br><span class="mut">Exception used</span>' : ''}${l.swapped ? `<br><span class="mut">Swapped with ${esc(l.swapped)}</span>` : ''}</td>${isSa() ? `<td>${esc(l.ini || '')}</td><td>${esc(l.mistakes || '')}</td><td>${esc(l.pst || '')}</td><td>${esc(l.one || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
 }
 async function pickTeacher(id) {
   let sl = null, ss = null;
@@ -510,7 +519,7 @@ function cons(s) {
   const sl = s.slots || [];
   if (!['Confirmed', 'In Progress'].includes(s.status)) {
     // cancelled or waiting sessions are shown read-only; a completed session can still be corrected
-    return sl.length && (isAd() || s.status === 'Completed') ? `<details><summary>All devotees</summary>${slotTable(sl, ['Cancelled', 'Awaiting Confirmation'].includes(s.status))}</details>` : '';
+    return sl.length && (isAc() || s.status === 'Completed') ? `<details><summary>All devotees</summary>${slotTable(sl, ['Cancelled', 'Awaiting Confirmation'].includes(s.status))}</details>` : '';
   }
   const nw = sl.find(x => x.status === 'Now'), nx = sl.filter(x => x.status === 'Scheduled').slice(0, 10);
   return `<h3 style="margin-top:14px">Now</h3>${nw ? slotTable([nw]) : '<p class="mut">No devotee is on right now.</p>'}
@@ -737,11 +746,19 @@ function swapBlock(s) {
   const w = (s.my || {}).swap;
   if (!w) return '';
   let h = '';
+  if (w.moved) h += `<p class="mut">Your time was changed because another devotee chose a slot in an exception case. Your earlier time was ${t12(w.moved)}.</p>`;
+  if (w.exc && w.exc.canChoose) h += `<br><button class="ok" onclick="chooseSlot('${s.id}')">Choose my slot (exception)</button>`;
+  else if (w.exc && w.exc.state === 'Used') h += '<p class="mut">You have chosen your slot.</p>';
   if (w.swapWith) h += `<p class="mut">You swapped your slot with ${esc(w.swapWith)}.</p>`;
   (w.sIn || []).forEach(q => { h += `<div style="border-top:1px solid var(--line);margin-top:8px;padding-top:6px"><b>${esc(q.name)} (${esc(q.roll)})</b> asks to swap slots with you: you would move from ${t12(q.myStart)} to ${t12(q.hisStart)}.<br><button class="ok" onclick="swapAns('${q.id}',true)">Accept</button><button class="bad" onclick="swapAns('${q.id}',false)">Decline</button></div>`; });
   if (w.sOut) h += `<p class="mut">Swap request sent to ${esc(w.sOut.name)} (${esc(w.sOut.roll)}), whose slot is at ${t12(w.sOut.start)}. Waiting for her answer.</p><button class="ghost" onclick="swapCancel('${w.sOut.id}')">Cancel request</button>`;
   else if (w.canSwap && !(w.sIn || []).length) h += `<br><button class="ghost" onclick="swapAsk('${s.id}')">Swap my slot</button>`;
   return h;
+}
+async function chooseSlot(sid) {
+  const s = S.sessions.find(x => x.id == sid), ch = s.my.swap.exc.choices;
+  const v = await ask('Choose the time you wish. You move there, and the devotees between your old and your new place move by one place. You can do this once.', { options: ch.map(x => ({ v: String(x.order), t: x.order + '. ' + t12(x.start) + ' to ' + t12(x.end) })), ok: 'Choose' });
+  if (v) await call('chooseSlot', { id: sid, target: v });
 }
 async function swapAsk(sid) {
   const v = await ask('Roll number of the devotee you have agreed to swap with (for example SN0123). She has to accept your request.', { input: true, max: 15, ok: 'Send request' });
