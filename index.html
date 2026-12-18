@@ -167,6 +167,7 @@ async function pickRole(r) {
 function logout() { chooseView = null; cred = null; S = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = ''; try { sessionStorage.clear(); } catch (e) {} render(); }
 const isAd = () => S.user.role === 'Super Admin' || S.user.role === 'Admin';
 const isAc = () => isAd() || S.user.role === 'Coordinator';
+const isSa = () => S.user.role === 'Super Admin';   // only the Super Admin (and the teacher of the devotee) sees the marks of the teachers
 const opts = (role, blank) => (blank ? '<option value="">-- Select --</option>' : '') +
   S.users.filter(u => u.role === role && u.status === 'Active').map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
 const durOpts = sel => DUR.map(x => `<option value="${x}" ${x == sel ? 'selected' : ''}>${x} minutes</option>`).join('');
@@ -438,7 +439,7 @@ const rbtn = l => `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px
 const rsbtn = l => `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="resetMarks('${l.id}')">Reset marks</button>`;
 async function resetMarks(id) {
   let sl = null; S.sessions.forEach(s => (s.slots || []).forEach(l => { if (l.id === id) sl = l; }));
-  if (await ask('Reset the marks of ' + sl.roll + ' ' + sl.name + '? Her mistakes (' + sl.mistakes + '), ticks and remark are cleared and she goes back to the list of devotees waiting to be marked.', { ok: 'Reset marks' })) await call('resetMarks', { slotId: id });
+  if (await ask('Reset the marks of ' + sl.roll + ' ' + sl.name + '? Her marks (mistakes, ticks and remark) are cleared and she goes back to the list of devotees waiting to be marked.', { ok: 'Reset marks' })) await call('resetMarks', { slotId: id });
 }
 const tbtn = l => `<button class="${l.tneed ? 'bad' : 'ghost'}" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="pickTeacher('${l.id}')">${l.tneed ? 'Choose teacher' : 'Change teacher'}</button>`;
 function slotRow(l, ro) {
@@ -449,7 +450,7 @@ function slotRow(l, ro) {
     : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '')
     + (!ro && duty && ['Now', 'Done', 'Missed'].includes(l.status) ? rbtn(l) : '')
     + (!ro && duty && (['Scheduled', 'Now', 'Done'].includes(l.status) || l.tneed) ? tbtn(l) : '')
-    + (!ro && isAd() && String(l.mistakes || '') !== '' ? rsbtn(l) : '')
+    + (!ro && isAd() && l.isMarked ? rsbtn(l) : '')
     + (!ro && isAd() && l.swapped && l.status === 'Scheduled' ? `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="swapUndo('${l.id}')">Undo swap</button>` : '');
   const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
   const act = l.sat ? `<br><span class="mut">Actual ${tkn(l)}</span>` : '';
@@ -457,7 +458,7 @@ function slotRow(l, ro) {
   const who = l.tneed ? '<br><span style="color:var(--bad);font-weight:600">Teacher needed</span>'
     : live && (l.teacher || (l.status === 'Done' && l.volunteer)) ? `<br><span class="mut">${l.teacher ? 'Teacher: ' + esc(l.teacher) : ''}${l.teacher && l.status === 'Done' && l.volunteer ? ' | ' : ''}${l.status === 'Done' && l.volunteer ? 'Volunteer: ' + esc(l.volunteer) : ''}</span>` : '';
   const vr = l.vremark ? `<br><span class="mut">Volunteer remark: ${esc(l.vremark)}</span>` : '';
-  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}${l.swapped ? `<br><span class="mut">Swapped with ${esc(l.swapped)}</span>` : ''}</td>${isAd() ? `<td>${esc(l.ini || '')}</td><td>${esc(l.mistakes || '')}</td><td>${esc(l.pst || '')}</td><td>${esc(l.one || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
+  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}${l.swapped ? `<br><span class="mut">Swapped with ${esc(l.swapped)}</span>` : ''}</td>${isSa() ? `<td>${esc(l.ini || '')}</td><td>${esc(l.mistakes || '')}</td><td>${esc(l.pst || '')}</td><td>${esc(l.one || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
 }
 async function pickTeacher(id) {
   let sl = null, ss = null;
@@ -489,13 +490,13 @@ function report(s, list, marks) {
     <button class="ghost" onclick="copyReport('${s.id}')">Copy report</button></details>`;
 }
 function copyReport(id) {
-  const s = S.sessions.find(x => x.id == id), marks = isAd() || S.user.role === 'Teacher';
+  const s = S.sessions.find(x => x.id == id), marks = isSa() || S.user.role === 'Teacher';
   const sl = (s.slots && s.slots.length ? s.slots : s.tslots || []).slice().sort((a, b) => a.order - b.order);
   const head = ['Roll No', 'Name', 'Teacher', 'Volunteer', 'Planned', 'Actual', 'Minutes', 'Status'].concat(marks ? ['Initial mistakes', 'Final mistakes', 'Eligible PST', 'Eligible 1-1', 'Teacher remark'] : [], ['Volunteer remark', 'Swapped with']);
   const t = [ttl(s) + ' | ' + dtf(s.date), head.join('\t')].concat(sl.map(x => [x.roll, x.name, ['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher, x.volunteer, rng(x.pstart, x.pend), x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : '', dmin(x) === null ? '' : dmin(x), SLL[x.status] || x.status].concat(marks ? [x.ini || '', x.mistakes || '', x.pst || '', x.one || '', x.remark || ''] : [], [x.vremark || '', x.swapped || '']).join('\t'))).join('\n');
   navigator.clipboard.writeText(t).then(() => msg('Copied. You can paste it in Excel or WhatsApp.'), () => msg('Could not copy. Please try again.', 1));
 }
-const slotTable = (list, ro) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isAd() ? '<th>Initial</th><th>Final</th><th>PST</th><th>1-1</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(l => slotRow(l, ro)).join('')}</table></div>`;
+const slotTable = (list, ro) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isSa() ? '<th>Initial</th><th>Final</th><th>PST</th><th>1-1</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(l => slotRow(l, ro)).join('')}</table></div>`;
 function cons(s) {
   const sl = s.slots || [];
   if (!['Confirmed', 'In Progress'].includes(s.status)) {
@@ -547,7 +548,7 @@ function vAdmin() {
   const card = s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
     ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], ['Teacher and volunteer cover', s.ready >= s.n ? 'All devotee slots' : s.ready ? 'Some devotee slots' : 'No devotee slots yet'], ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
     ${covTable(s, 'Teacher', 'Teachers')}${covTable(s, 'Volunteer', 'Zoom Volunteers')}
-    ${s.status === 'Cancelled' ? '' : progress(s) + report(s, s.slots, true)}
+    ${s.status === 'Cancelled' ? '' : progress(s) + report(s, s.slots, isSa())}
     <details><summary>${full ? 'Admin options' : 'Options'}</summary>
       ${full ? `<p class="mut" style="margin:6px 0">Session status changes by itself. Use these only for special cases.</p>
       ${['Cancelled', 'Completed'].includes(s.status) ? `<button class="ghost" onclick="sact('${s.id}','reopen','Reopen this session?')">Reopen session</button>`
