@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache, must-revalidate">
 <title>One on One Session</title>
 <style>
 :root{--bg:#f2f4fa;--card:#fff;--ink:#17213b;--mut:#5b6580;--pri:#233a8f;--gold:#e0a21b;--ok:#1b6e3c;--bad:#a8261d;--line:#d6dbea}
@@ -58,6 +59,7 @@ a{color:var(--pri);font-weight:600}
 // 1) Paste your Apps Script Web App URL here after deploying
 const API = 'https://script.google.com/macros/s/AKfycbz8V6ehBJkwTXLtDIBFlxBJJGVPJAf7Cc4yKgbkG7L0Sf7kpx5f0OiPqg_RoewpNrj9/exec';
 
+const APP_VERSION = '2026-12-18.2';   // the same number is in Code.gs; a page with another number asks the person to reload
 const DUR = [15, 20, 30, 45, 60, 75, 90, 120];
 const ROLES = ['Coordinator', 'Teacher', 'Zoom Volunteer', 'Devotee'];
 let chooseView = null, busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
@@ -105,7 +107,7 @@ async function call(action, extra, quiet) {
   if (busy) return false;   // one click at a time: a second tap while the first is still working is ignored
   busy = true; if (!quiet) showWait(true);
   try {
-    const body = JSON.stringify(Object.assign({ action }, cred, extra || {}));
+    const body = JSON.stringify(Object.assign({ action }, cred, extra || {}, { cv: APP_VERSION }));
     let r = await fetch(API, { method: 'POST', body });
     let raw = await r.text();
     if (action === 'slot' && !/^\s*[{\[]/.test(raw)) {   // a first request after a pause can get a plain page from Google: slot updates are safe to repeat once
@@ -172,6 +174,11 @@ const opts = (role, blank) => (blank ? '<option value="">-- Select --</option>' 
   S.users.filter(u => u.role === role && u.status === 'Active').map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
 const durOpts = sel => DUR.map(x => `<option value="${x}" ${x == sel ? 'selected' : ''}>${x} minutes</option>`).join('');
 
+// when the server expects another version of this page, the person is asked to reload (a copy kept by the browser is the usual reason)
+function verBanner() {
+  return S && S.appVersion && S.appVersion !== APP_VERSION
+    ? `<div class="card" style="background:#fff3cd;border-color:var(--gold)"><b>A newer version of this page is available.</b><br>Please reload it before you save anything. Saving is blocked on this old page.<br><button onclick="location.href=location.pathname+'?v='+Date.now()">Reload now</button></div>` : '';
+}
 function render() {
   const a = $('app');
   if (chooseView) {
@@ -191,7 +198,7 @@ function render() {
       <button onclick="doReg()">Register</button><button class="ghost" onclick="regView=false;render()">Back to login</button></div></main>`;
       return;
     }
-    a.innerHTML = `<main>${regMsg ? `<div class="card"><b>${esc(regMsg)}</b></div>` : ''}<div class="card"><h2>One on One Session</h2><h3 style="margin-top:8px">Devotee login</h3><label for="rl">Your roll number</label><input id="rl" placeholder="for example SN0176" autocapitalize="characters" autocomplete="off"><button onclick="loginRoll()">Login</button></div>
+    a.innerHTML = `<main>${regMsg ? `<div class="card"><b>${esc(regMsg)}</b></div>` : ''}<div class="card"><h2>One on One Session</h2><div class="mut" style="font-size:14px">Version ${APP_VERSION}</div><h3 style="margin-top:8px">Devotee login</h3><label for="rl">Your roll number</label><input id="rl" placeholder="for example SN0176" autocapitalize="characters" autocomplete="off"><button onclick="loginRoll()">Login</button></div>
     <div class="card"><h3>Teacher, Zoom Volunteer or Admin login</h3><p class="mut">Login with your mobile number and 4-digit PIN.</p>
     <label for="m">Mobile number</label><input id="m" inputmode="numeric" maxlength="15" autocomplete="username">
     <label for="p">PIN</label><input id="p" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password">
@@ -211,9 +218,9 @@ function render() {
   if (ad) tabs.push(['users', 'Users' + (pn ? ' (' + pn + ' pending)' : '')]);
   if (r === 'Super Admin') tabs.push(['courses', 'Courses']);
   if (!tabs.some(t => t[0] === tab)) tab = 'sessions';
-  a.innerHTML = `<header><b>${esc(S.user.name)} (${esc(r)})</b><span>
+  a.innerHTML = `<header><span><b>${esc(S.user.name)} (${esc(r)})</b> <span style="font-weight:400;font-size:13px;opacity:.8">v${APP_VERSION}</span></span><span>
     <button class="ghost" onclick="call('data')">Refresh</button>${(S.roles || []).length > 1 && cred && cred.mobile ? '<button class="ghost" onclick="switchRole()">Switch role</button>' : ''}${r === 'Devotee' && !(cred && cred.mobile) ? '' : '<button class="ghost" onclick="chPin()">Change PIN</button>'}<button class="ghost" onclick="logout()">Logout</button></span></header>
-    <main><nav>${tabs.map(t => `<button class="${tab == t[0] ? '' : 'ghost'}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('')}</nav><div id="v"></div></main>`;
+    <main>${verBanner()}<nav>${tabs.map(t => `<button class="${tab == t[0] ? '' : 'ghost'}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('')}</nav><div id="v"></div></main>`;
   ({ sessions: vSessions, mine: vMine, request: vRequest, links: vLinks, users: vUsers, courses: vCourses })[tab]();
   // slot requests: devotees see what they can ask for; volunteers and Admin see what waits for a decision
   if (tab === 'sessions' && r === 'Devotee') $('v').insertAdjacentHTML('afterbegin', reqOpenCard());
@@ -266,7 +273,7 @@ function vSessions() {
 // ---------- small building blocks ----------
 const kv = rows => `<table class="kv">${rows.filter(r => r[1] !== null && r[1] !== '').map(r => `<tr><th>${r[0]}</th><td>${r[1]}</td></tr>`).join('')}</table>`;
 const byStart = (a, b) => tmn(a.start) - tmn(b.start);
-const timesTable = (l0, cancel) => { const l = l0.slice().sort(byStart); return `<div style="overflow-x:auto"><table class="tb sm"><tr><th>From</th><th>To</th>${cancel ? '<th>Action</th>' : ''}</tr>${l.map(c => `<tr><td>${t12(c.start)}</td><td>${t12(c.end)}</td>${cancel ? `<td>${c.past ? '<span class="mut">Time is over</span>' : `<button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Cancel</button>`}</td>` : ''}</tr>`).join('')}</table></div>`; };
+const timesTable = (l0, cancel) => { const l = l0.slice().sort(byStart), hasN = l.some(c => c.name); return `<div style="overflow-x:auto"><table class="tb sm"><tr><th>From</th><th>To</th>${hasN ? '<th>Name</th>' : ''}${cancel ? '<th>Action</th>' : ''}</tr>${l.map(c => `<tr><td>${t12(c.start)}</td><td>${t12(c.end)}</td>${hasN ? `<td>${esc(c.name || '')}</td>` : ''}${cancel ? `<td>${c.past ? '<span class="mut">Time is over</span>' : `<button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Cancel</button>`}</td>` : ''}</tr>`).join('')}</table></div>`; };
 function rollRanges(list) {
   const a = list.slice().sort((x, y) => x.order - y.order), out = [];
   let i = 0;
@@ -484,7 +491,9 @@ function report(s, list, marks) {
   if (!sl.length || !s.started) return '';
   const sp = actualSpan(sl), dn = sl.filter(x => dmin(x) !== null), avg = dn.length ? dn.reduce((t, x) => t + dmin(x), 0) / dn.length : null;
   const over = sp && sp.b !== null ? sp.b - tmn(s.end) : null;
-  const sum = `<p class="mut" style="margin:6px 0">Planned: ${rng(s.start, s.end)}.${sp ? ` Actual: ${t12(hmm(sp.a))}${sp.b !== null ? ' to ' + t12(hmm(sp.b)) : ' (still running)'}${over > 0 ? ' (' + over + ' min later than planned)' : ''}.` : ''}${avg !== null ? ` Average per devotee: ${avg.toFixed(1)} min (${dn.length} devotees). Times are to the nearest minute.` : ''}</p>`;
+  const tc = {}; sl.filter(x => x.status === 'Done' && x.teacher).forEach(x => { tc[x.teacher] = (tc[x.teacher] || 0) + 1; });
+  const tcs = Object.keys(tc).length ? ' Devotees conducted: ' + Object.keys(tc).map(k => esc(k) + ' ' + tc[k]).join(', ') + '.' : '';
+  const sum = `<p class="mut" style="margin:6px 0">Planned: ${rng(s.start, s.end)}.${tcs}${sp ? ` Actual: ${t12(hmm(sp.a))}${sp.b !== null ? ' to ' + t12(hmm(sp.b)) : ' (still running)'}${over > 0 ? ' (' + over + ' min later than planned)' : ''}.` : ''}${avg !== null ? ` Average per devotee: ${avg.toFixed(1)} min (${dn.length} devotees). Times are to the nearest minute.` : ''}</p>`;
   const row = x => `<tr><td><b>${esc(x.roll)}</b></td><td>${esc(x.name)}${x.swapped ? ` <span class="mut">(swapped with ${esc(x.swapped)})</span>` : ''}</td><td>${esc(['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher)}</td><td>${esc(x.volunteer)}</td><td>${rng(x.pstart, x.pend)}</td><td>${x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : ''}</td><td>${taken(x)}</td><td>${SLL[x.status] || x.status}</td>${marks ? `<td>${esc(x.ini || '')}</td><td>${esc(x.mistakes || '')}</td><td>${esc(x.pst || '')}</td><td>${esc(x.one || '')}</td><td>${esc(x.remark || '')}</td>` : ''}<td>${esc(x.vremark || '')}</td></tr>`;
   return `<details><summary>Session report</summary>${sum}<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Teacher</th><th>Volunteer</th><th>Planned</th><th>Actual</th><th>Taken</th><th>Status</th>${marks ? '<th>Initial</th><th>Final</th><th>PST</th><th>1-1</th><th>Teacher remark</th>' : ''}<th>Volunteer remark</th></tr>${sl.map(row).join('')}</table></div>
     <button class="ghost" onclick="copyReport('${s.id}')">Copy report</button></details>`;
