@@ -31,7 +31,8 @@ nav button{margin:4px 0}
 #pop[hidden]{display:none}
 #popbox{background:#fff;border-radius:12px;padding:24px;max-width:440px;width:100%;text-align:center;border-top:8px solid var(--ok);box-shadow:0 10px 40px rgba(0,0,0,.35)}
 #popbox.bad{border-top-color:var(--bad)}
-#poptxt{font-size:20px;margin:0 0 6px}
+#poptxt{font-size:20px;margin:0 0 6px;white-space:pre-line}
+#popbox{max-height:80vh;overflow:auto}
 .tb{width:100%;border-collapse:collapse;margin-top:12px}.tb th,.tb td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}.tb th{color:var(--mut);font-size:16px}
 .vid{position:relative;width:100%;max-width:760px;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden}.vid iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 #dlg{position:fixed;inset:0;background:rgba(23,33,59,.55);display:flex;align-items:center;justify-content:center;padding:16px;z-index:70}
@@ -59,10 +60,10 @@ a{color:var(--pri);font-weight:600}
 // 1) Paste your Apps Script Web App URL here after deploying
 const API = 'https://script.google.com/macros/s/AKfycbz8V6ehBJkwTXLtDIBFlxBJJGVPJAf7Cc4yKgbkG7L0Sf7kpx5f0OiPqg_RoewpNrj9/exec';
 
-const APP_VERSION = '2026-12-18.3';   // the same number is in Code.gs; a page with another number asks the person to reload
+const APP_VERSION = '2026-12-19.1';   // the same number is in Code.gs; a page with another number asks the person to reload
 const DUR = [15, 20, 30, 45, 60, 75, 90, 120];
 const ROLES = ['Coordinator', 'Teacher', 'Zoom Volunteer', 'Devotee'];
-let chooseView = null, busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
+let lastOk = null, chooseView = null, busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -128,6 +129,7 @@ async function call(action, extra, quiet) {
     if (!j.ok) throw new Error(j.error);
     if (j.choose) { chooseView = j.choose; render(); return false; }   // this person has several roles: ask which one to use
     if (!j.sessions) throw new Error('The Google script is an older version. Please deploy the new Code.gs as a New version, then refresh this page.');
+    lastOk = new Date();
     if (!(quiet && slotPending > 1)) keepInputs(() => { S = j; render(); });   // while more taps are waiting, the screen keeps the latest tap
     if (j.notice) msg(j.notice); return true;
   } catch (e) {
@@ -218,12 +220,12 @@ function render() {
   if (ad) tabs.push(['users', 'Users' + (pn ? ' (' + pn + ' pending)' : '')]);
   if (r === 'Super Admin') tabs.push(['courses', 'Courses']);
   if (!tabs.some(t => t[0] === tab)) tab = 'sessions';
-  a.innerHTML = `<header><span><b>${esc(S.user.name)} (${esc(r)})</b> <span style="font-weight:400;font-size:13px;opacity:.8">v${APP_VERSION}</span></span><span>
+  a.innerHTML = `<header><span><b>${esc(S.user.name)} (${esc(r)})</b> <span style="font-weight:400;font-size:13px;opacity:.8">v${APP_VERSION}</span> <span id="upd" style="font-weight:400;font-size:12px;opacity:.7">${lastOk ? 'Updated ' + lastOk.toLocaleTimeString('en-IN') : ''}</span></span><span>
     <button class="ghost" onclick="call('data')">Refresh</button>${(S.roles || []).length > 1 && cred && cred.mobile ? '<button class="ghost" onclick="switchRole()">Switch role</button>' : ''}${r === 'Devotee' && !(cred && cred.mobile) ? '' : '<button class="ghost" onclick="chPin()">Change PIN</button>'}<button class="ghost" onclick="logout()">Logout</button></span></header>
     <main>${verBanner()}<nav>${tabs.map(t => `<button class="${tab == t[0] ? '' : 'ghost'}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('')}</nav><div id="v"></div></main>`;
   ({ sessions: vSessions, mine: vMine, request: vRequest, links: vLinks, users: vUsers, courses: vCourses })[tab]();
   // slot requests: devotees see what they can ask for; volunteers and Admin see what waits for a decision
-  if (tab === 'sessions' && r === 'Devotee') $('v').insertAdjacentHTML('afterbegin', reqOpenCard());
+  if (tab === 'sessions' && r === 'Devotee') $('v').insertAdjacentHTML('afterbegin', progressCard() + reqOpenCard());
   if ((tab === 'sessions' || (tab === 'mine' && r === 'Zoom Volunteer')) && (S.reqs || []).length) $('v').insertAdjacentHTML('afterbegin', reqCard());
   syncLive();
 }
@@ -256,9 +258,10 @@ const tin = (id, val, lo, hi) => `<input id="${id}" type="text" autocomplete="of
 const lessonWordC = c => /narayaneeyam/i.test(c) ? 'Dashakam' : /gita/i.test(c) ? 'Chapter' : 'Lesson';
 const lessonLabel = (c, n) => !n ? '' : (/narayaneeyam/i.test(c) ? 'Dashakam ' : /gita/i.test(c) ? 'Chapter ' : 'Lesson ') + n;
 const ttl2 = s => s.course + ' | ' + (/narayaneeyam/i.test(s.course) ? 'Dashakam' : /gita/i.test(s.course) ? 'Chapter' : 'Lesson') + ' ' + s.lesson + ' | ' + (s.type || 'One on one session');
-const ttl = s => s.course + (s.lesson ? ' - ' + lessonLabel(s.course, s.lesson) : '') + (s.type && s.type !== 'One on one session' ? ' - ' + s.type : '') + (s.parts > 1 && s.part ? ' - Part ' + s.part : '');
+const typeLabel = t => t === 'One on one session' ? 'One-to-One' : t;
+const ttl = s => s.course + (s.lesson ? ' - ' + lessonLabel(s.course, s.lesson) : '') + (s.type ? ' - ' + typeLabel(s.type) : '') + (s.parts > 1 && s.part ? ' - Part ' + s.part : '');
 const SLL = { 'Scheduled': 'Waiting', 'Now': 'Now', 'Done': 'Done', 'Missed': 'Missed the slot', 'Not Available': 'Not available' };
-const stl = s => s.status === 'Awaiting Confirmation' ? (!s.tc && !s.vc ? 'Waiting for Teacher and Volunteer' : !s.tc ? 'Waiting for Teacher' : !s.vc ? 'Waiting for Volunteer' : 'Waiting for matching times') : s.status;
+const stl = s => s.status === 'Awaiting Confirmation' ? (s.type === 'IP' ? (!s.vc ? 'Waiting for Volunteer' : 'Waiting for matching times') : (!s.tc && !s.vc ? 'Waiting for Teacher and Volunteer' : !s.tc ? 'Waiting for Teacher' : !s.vc ? 'Waiting for Volunteer' : 'Waiting for matching times')) : s.status;
 const byDate = (x, y) => (String(x.date) + String(x.start)).localeCompare(String(y.date) + String(y.start));
 const link = s => s.zoom ? `<div style="margin-top:6px">Zoom: <a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a></div>` : '';
 const yt = s => s.youtube ? `<a href="${esc(s.youtube)}" target="_blank" rel="noopener">Watch live on YouTube</a>` : '';
@@ -351,7 +354,7 @@ const isNum = v => /^\d{1,2}$/.test(v);
 const eligBoxes = (p1, p2, z) => `<label style="font-weight:400;margin:0;display:block" title="Eligible to become a PST"><input type="checkbox" id="${p1}${z.id}" style="width:auto;margin-right:6px" ${z.pst === 'Yes' ? 'checked' : ''}>PST</label><label style="font-weight:400;margin:0;display:block" title="Eligible to become a 1-1 teacher"><input type="checkbox" id="${p2}${z.id}" style="width:auto;margin-right:6px" ${z.one === 'Yes' ? 'checked' : ''}>1-1</label>`;
 const marked = z => z.mistakes !== '' && z.ini !== '';
 function liveRow(z) {
-  return `<tr><td><b>${esc(z.roll)}</b> ${esc(z.name)}<br><span class="mut">${z.status === 'Now' ? 'On now' : 'Done'}${z.sat ? ', started ' + t12(z.sat) : ''}</span></td>
+  return `<tr><td><b>${esc(z.roll)}</b> ${esc(z.name)}${z.assignedBy ? `<br><span class="mut">Assigned to you by ${esc(z.assignedBy)}</span>` : ''}<br><span class="mut">${z.status === 'Now' ? 'On now' : 'Done'}${z.sat ? ', started ' + t12(z.sat) : ''}</span></td>
     <td style="white-space:nowrap"><button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',-1)">&minus;</button> <input id="lk_${z.id}" ${NUMATTR} placeholder="0" style="width:64px;display:inline-block" value="${esc(z.ini)}"> <button class="ghost" style="margin:0;padding:8px 14px" onclick="lkAdd('${z.id}',1)">+</button></td>
     <td><input id="lf_${z.id}" ${NUMATTR} placeholder="Final" style="width:70px" value="${esc(z.mistakes)}"></td>
     <td style="white-space:nowrap">${eligBoxes('lp_', 'lo_', z)}</td>
@@ -411,14 +414,13 @@ function marksCard(rc) {
   return `<div class="card"><h3>Mistakes and remarks</h3><p class="mut">Both the <b>initial</b> and the <b>final</b> number of mistakes are needed for every devotee; the remark is optional. Tick <b>PST</b> or <b>1-1</b> if the devotee is eligible to become a PST or a 1-1 teacher. Mark only the devotees you conducted. Devotees nobody has marked yet are also shown to the other teachers of the session in the card "waiting to be marked".</p>${rc.map(x => marksPanel(x.s, x.c)).join('')}${ex.map(s => marksPanel(s, null)).join('')}</div>`;
 }
 function marksPanel(s, c) {
-  const sl = blockList(s, c);
+  const sl = blockList(s, c), rowsE = sl.filter(z => ['Done', 'Now'].includes(z.status));
   const need = sl.filter(z => z.status === 'Done' && !marked(z)).length;
   const title = `${esc(lessonLabel(s.course, s.lesson))} &middot; ${dtf(s.date)} &middot; ${c ? t12(c.start) + ' to ' + t12(c.end) : 'assigned to you by a volunteer'}${need ? ` <span class="badge No">${need} to mark</span>` : ''}`;
   let body;
-  if (!sl.length) body = '<p class="mut">No devotees in this time.</p>';
-  else body = `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time taken</th><th>Initial</th><th>Final</th><th>Eligible</th><th>Remarks</th></tr>${sl.map(z => ['Done', 'Now'].includes(z.status)
-    ? `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td>${tkn(z)}</td><td><input id="mk_${z.id}" ${NUMATTR} style="width:64px" value="${esc(z.ini)}"></td><td><input id="mf_${z.id}" ${NUMATTR} style="width:64px" value="${esc(z.mistakes)}"></td><td style="white-space:nowrap">${eligBoxes('mp_', 'mo_', z)}</td><td><input id="rm_${z.id}" style="min-width:180px" maxlength="200" placeholder="optional" value="${esc(z.remark)}"></td></tr>`
-    : `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}</td><td></td><td colspan="4" class="mut">${SLL[z.status] || z.status}</td></tr>`).join('')}</table></div>
+  if (!rowsE.length) body = '<p class="mut">No devotee in this time has attended, so there is nothing to mark.</p>';
+  else body = `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time taken</th><th>Initial</th><th>Final</th><th>Eligible</th><th>Remarks</th></tr>${rowsE.map(z =>
+    `<tr><td><b>${esc(z.roll)}</b></td><td>${esc(z.name)}${z.assignedBy ? `<br><span class="mut">Assigned to you by ${esc(z.assignedBy)}</span>` : ''}</td><td>${tkn(z)}</td><td><input id="mk_${z.id}" ${NUMATTR} style="width:64px" value="${esc(z.ini)}"></td><td><input id="mf_${z.id}" ${NUMATTR} style="width:64px" value="${esc(z.mistakes)}"></td><td style="white-space:nowrap">${eligBoxes('mp_', 'mo_', z)}</td><td><input id="rm_${z.id}" style="min-width:180px" maxlength="200" placeholder="optional" value="${esc(z.remark)}"></td></tr>`).join('')}</table></div>
     <button class="ok" onclick="saveMarks('${s.id}','${c ? c.id : 'x'}')">Save</button>`;
   return `<details><summary>${title}</summary>${body}</details>`;
 }
@@ -464,17 +466,17 @@ function slotRow(l, ro) {
     : l.status === 'Now' ? sbtn(l.id, 'Done', 'Done', 'ok') + sbtn(l.id, 'Missed', 'Missed', 'bad')
     : (l.status === 'Done' || l.status === 'Missed') ? sbtn(l.id, 'Scheduled', 'Undo', 'ghost') : '')
     + (!ro && duty && ['Now', 'Done', 'Missed'].includes(l.status) ? rbtn(l) : '')
-    + (!ro && duty && (['Scheduled', 'Now', 'Done'].includes(l.status) || l.tneed) ? tbtn(l) : '')
+    + (!ro && duty && (['Scheduled', 'Now', 'Done'].includes(l.status) || l.tneed) && !l.ip ? tbtn(l) : '')
     + (!ro && isAd() && l.isMarked ? rsbtn(l) : '')
     + (!ro && isAc() && l.status === 'Scheduled' ? exbtn(l) : '')
     + (!ro && isAd() && l.swapped && l.status === 'Scheduled' ? `<button class="ghost" style="margin:2px 6px 2px 0;padding:6px 12px" onclick="swapUndo('${l.id}')">Undo swap</button>` : '');
   const note = l.status === 'Scheduled' && !l.ready ? ' (no teacher or volunteer yet)' : '';
   const act = l.sat ? `<br><span class="mut">Actual ${tkn(l)}</span>` : '';
   const live = ['Scheduled', 'Now', 'Done'].includes(l.status);
-  const who = l.tneed ? '<br><span style="color:var(--bad);font-weight:600">Teacher needed</span>'
-    : live && (l.teacher || (l.status === 'Done' && l.volunteer)) ? `<br><span class="mut">${l.teacher ? 'Teacher: ' + esc(l.teacher) : ''}${l.teacher && l.status === 'Done' && l.volunteer ? ' | ' : ''}${l.status === 'Done' && l.volunteer ? 'Volunteer: ' + esc(l.volunteer) : ''}</span>` : '';
+  const who = l.ip ? '' : l.tneed ? '<br><span style="color:var(--bad);font-weight:600">Teacher needed</span>'
+    : live && (l.teacher || (l.status === 'Done' && l.volunteer)) ? `<br><span class="mut">${l.teacher ? 'Teacher: ' + esc(l.teacher) + (l.assignedBy ? ' (chosen by ' + esc(l.assignedBy) + ')' : '') : ''}${l.teacher && l.status === 'Done' && l.volunteer ? ' | ' : ''}${l.status === 'Done' && l.volunteer ? 'Volunteer: ' + esc(l.volunteer) : ''}</span>` : '';
   const vr = l.vremark ? `<br><span class="mut">Volunteer remark: ${esc(l.vremark)}</span>` : '';
-  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}${l.exception === 'Yes' ? `<br><span class="badge">May choose her slot${l.exreason ? ': ' + esc(l.exreason) : ''}</span>` : l.exception === 'Used' ? '<br><span class="mut">Exception used</span>' : ''}${l.swapped ? `<br><span class="mut">Swapped with ${esc(l.swapped)}</span>` : ''}</td>${isSa() ? `<td>${esc(l.ini || '')}</td><td>${esc(l.mistakes || '')}</td><td>${esc(l.pst || '')}</td><td>${esc(l.one || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
+  return `<tr><td><b>${esc(l.roll)}</b></td><td>${esc(l.name)}</td><td>${rng(l.start, l.end)}${l.pstart && l.pstart !== l.start ? `<br><span class="mut">Planned ${t12(l.pstart)}</span>` : ''}${act}</td><td>${SLL[l.status] || l.status}${note}${who}${vr}${l.exception === 'Yes' ? `<br><span class="badge">May choose her slot${l.exreason ? ': ' + esc(l.exreason) : ''}</span>` : l.exception === 'Used' ? '<br><span class="mut">Exception used</span>' : ''}${l.swapped ? `<br><span class="mut">Swapped with ${esc(l.swapped)}</span>` : ''}</td>${isSa() && !l.ip ? `<td>${esc(l.ini || '')}</td><td>${esc(l.mistakes || '')}</td><td>${esc(l.pst || '')}</td><td>${esc(l.one || '')}</td><td>${esc(l.remark || '')}</td>` : ''}<td>${b}</td></tr>`;
 }
 async function pickTeacher(id) {
   let sl = null, ss = null;
@@ -496,25 +498,26 @@ function actualSpan(sl) {
   return a.length ? { a: Math.min(...a), b: b.length ? Math.max(...b) : null } : null;
 }
 function report(s, list, marks) {
+  const ip = s.type === 'IP'; if (ip) marks = false;   // an IP session has no teachers and no marks
   const sl = (list || []).slice().sort((x, y) => x.order - y.order);
   if (!sl.length || !s.started) return '';
   const sp = actualSpan(sl), dn = sl.filter(x => dmin(x) !== null), avg = dn.length ? dn.reduce((t, x) => t + dmin(x), 0) / dn.length : null;
   const over = sp && sp.b !== null ? sp.b - tmn(s.end) : null;
   const tc = {}; sl.filter(x => x.status === 'Done' && x.teacher).forEach(x => { tc[x.teacher] = (tc[x.teacher] || 0) + 1; });
-  const tcs = Object.keys(tc).length ? ' Devotees conducted: ' + Object.keys(tc).map(k => esc(k) + ' ' + tc[k]).join(', ') + '.' : '';
+  const tcs = !ip && Object.keys(tc).length ? ' Devotees conducted: ' + Object.keys(tc).map(k => esc(k) + ' ' + tc[k]).join(', ') + '.' : '';
   const sum = `<p class="mut" style="margin:6px 0">Planned: ${rng(s.start, s.end)}.${tcs}${sp ? ` Actual: ${t12(hmm(sp.a))}${sp.b !== null ? ' to ' + t12(hmm(sp.b)) : ' (still running)'}${over > 0 ? ' (' + over + ' min later than planned)' : ''}.` : ''}${avg !== null ? ` Average per devotee: ${avg.toFixed(1)} min (${dn.length} devotees). Times are to the nearest minute.` : ''}</p>`;
-  const row = x => `<tr><td><b>${esc(x.roll)}</b></td><td>${esc(x.name)}${x.swapped ? ` <span class="mut">(swapped with ${esc(x.swapped)})</span>` : ''}</td><td>${esc(['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher)}</td><td>${esc(x.volunteer)}</td><td>${rng(x.pstart, x.pend)}</td><td>${x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : ''}</td><td>${taken(x)}</td><td>${SLL[x.status] || x.status}</td>${marks ? `<td>${esc(x.ini || '')}</td><td>${esc(x.mistakes || '')}</td><td>${esc(x.pst || '')}</td><td>${esc(x.one || '')}</td><td>${esc(x.remark || '')}</td>` : ''}<td>${esc(x.vremark || '')}</td></tr>`;
-  return `<details><summary>Session report</summary>${sum}<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Teacher</th><th>Volunteer</th><th>Planned</th><th>Actual</th><th>Taken</th><th>Status</th>${marks ? '<th>Initial</th><th>Final</th><th>PST</th><th>1-1</th><th>Teacher remark</th>' : ''}<th>Volunteer remark</th></tr>${sl.map(row).join('')}</table></div>
+  const row = x => `<tr><td><b>${esc(x.roll)}</b></td><td>${esc(x.name)}${x.swapped ? ` <span class="mut">(swapped with ${esc(x.swapped)})</span>` : ''}</td>${ip ? '' : `<td>${esc(['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher)}</td>`}<td>${esc(x.volunteer)}</td><td>${rng(x.pstart, x.pend)}</td><td>${x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : ''}</td><td>${taken(x)}</td><td>${SLL[x.status] || x.status}</td>${marks ? `<td>${esc(x.ini || '')}</td><td>${esc(x.mistakes || '')}</td><td>${esc(x.pst || '')}</td><td>${esc(x.one || '')}</td><td>${esc(x.remark || '')}</td>` : ''}<td>${esc(x.vremark || '')}</td></tr>`;
+  return `<details><summary>Session report</summary>${sum}<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th>${ip ? '' : '<th>Teacher</th>'}<th>Volunteer</th><th>Planned</th><th>Actual</th><th>Taken</th><th>Status</th>${marks ? '<th>Initial</th><th>Final</th><th>PST</th><th>1-1</th><th>Teacher remark</th>' : ''}<th>Volunteer remark</th></tr>${sl.map(row).join('')}</table></div>
     <button class="ghost" onclick="copyReport('${s.id}')">Copy report</button></details>`;
 }
 function copyReport(id) {
-  const s = S.sessions.find(x => x.id == id), marks = isSa() || S.user.role === 'Teacher';
+  const s = S.sessions.find(x => x.id == id), ip = s.type === 'IP', marks = !ip && (isSa() || S.user.role === 'Teacher');
   const sl = (s.slots && s.slots.length ? s.slots : s.tslots || []).slice().sort((a, b) => a.order - b.order);
-  const head = ['Roll No', 'Name', 'Teacher', 'Volunteer', 'Planned', 'Actual', 'Minutes', 'Status'].concat(marks ? ['Initial mistakes', 'Final mistakes', 'Eligible PST', 'Eligible 1-1', 'Teacher remark'] : [], ['Volunteer remark', 'Swapped with']);
-  const t = [ttl(s) + ' | ' + dtf(s.date), head.join('\t')].concat(sl.map(x => [x.roll, x.name, ['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher, x.volunteer, rng(x.pstart, x.pend), x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : '', dmin(x) === null ? '' : dmin(x), SLL[x.status] || x.status].concat(marks ? [x.ini || '', x.mistakes || '', x.pst || '', x.one || '', x.remark || ''] : [], [x.vremark || '', x.swapped || '']).join('\t'))).join('\n');
+  const head = ['Roll No', 'Name'].concat(ip ? [] : ['Teacher'], ['Volunteer', 'Planned', 'Actual', 'Minutes', 'Status'], marks ? ['Initial mistakes', 'Final mistakes', 'Eligible PST', 'Eligible 1-1', 'Teacher remark'] : [], ['Volunteer remark', 'Swapped with']);
+  const t = [ttl(s) + ' | ' + dtf(s.date), head.join('\t')].concat(sl.map(x => [x.roll, x.name].concat(ip ? [] : [['Missed', 'Not Available'].includes(x.status) ? '' : x.teacher], [x.volunteer, rng(x.pstart, x.pend), x.sat ? t12(x.sat) + (x.dat ? ' to ' + t12(x.dat) : '') : '', dmin(x) === null ? '' : dmin(x), SLL[x.status] || x.status], marks ? [x.ini || '', x.mistakes || '', x.pst || '', x.one || '', x.remark || ''] : [], [x.vremark || '', x.swapped || '']).join('\t'))).join('\n');
   navigator.clipboard.writeText(t).then(() => msg('Copied. You can paste it in Excel or WhatsApp.'), () => msg('Could not copy. Please try again.', 1));
 }
-const slotTable = (list, ro) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isSa() ? '<th>Initial</th><th>Final</th><th>PST</th><th>1-1</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(l => slotRow(l, ro)).join('')}</table></div>`;
+const slotTable = (list, ro) => `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Time</th><th>Status</th>${isSa() && !(list[0] && list[0].ip) ? '<th>Initial</th><th>Final</th><th>PST</th><th>1-1</th><th>Remark</th>' : ''}<th>Action</th></tr>${list.map(l => slotRow(l, ro)).join('')}</table></div>`;
 function cons(s) {
   const sl = s.slots || [];
   if (!['Confirmed', 'In Progress'].includes(s.status)) {
@@ -560,12 +563,17 @@ function covTable(s, rn, label) {
   const l = (s.covers || []).filter(c => c.role === rn).sort((a, b) => a.start.localeCompare(b.start));
   return `<b>${label}</b>` + (l.length ? `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Name</th><th>From</th><th>To</th><th>Action</th></tr>${l.map(c => `<tr><td>${esc(c.name)}</td><td>${t12(c.start)}</td><td>${t12(c.end)}</td><td>${(['Completed', 'Cancelled'].includes(s.status) || !isAd()) ? '' : `<button class="ghost" style="margin:0;padding:6px 12px" onclick="relC('${c.id}')">Remove</button>`}</td></tr>`).join('')}</table></div>` : '<p class="mut" style="margin:4px 0 10px">Not yet confirmed</p>');
 }
+// each session card can be opened (−) or closed (+); finished sessions start closed
+const openCards = {};
+const cardOpen = s => openCards[s.id] !== undefined ? openCards[s.id] : !['Completed', 'Cancelled'].includes(s.status);
+const togBtn = s => `<button class="ghost" style="margin:0;padding:2px 14px;font-size:22px;line-height:1.2" title="${cardOpen(s) ? 'Close' : 'Open'}" onclick="togCard('${s.id}')">${cardOpen(s) ? '&minus;' : '+'}</button>`;
+function togCard(id) { const s = S.sessions.find(x => x.id == id); openCards[id] = !cardOpen(s); render(); }
 function vAdmin() {
   if (!S.sessions.length) { $('v').innerHTML = '<div class="card">No sessions yet. Use "Create session".</div>'; return; }
   const full = isAd();
-  const card = s => `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(stl(s))}</span>
-    ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], ['Teacher and volunteer cover', s.ready >= s.n ? 'All devotee slots' : s.ready ? 'Some devotee slots' : 'No devotee slots yet'], ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
-    ${covTable(s, 'Teacher', 'Teachers')}${covTable(s, 'Volunteer', 'Zoom Volunteers')}
+  const cardFull = s => `<div class="card"><h3 style="display:flex;justify-content:space-between;gap:8px"><span>${esc(ttl(s))}</span>${togBtn(s)}</h3><span class="badge">${esc(stl(s))}</span>
+    ${kv([['Date', dtf(s.date)], ['Session time', rng(s.start, s.end)], ['Each devotee', s.per + ' minutes'], [s.type === 'IP' ? 'Volunteer cover' : 'Teacher and volunteer cover', s.ready >= s.n ? 'All devotee slots' : s.ready ? 'Some devotee slots' : 'No devotee slots yet'], ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : ''], ['Live on YouTube', yt(s)]])}
+    ${s.type === 'IP' ? '' : covTable(s, 'Teacher', 'Teachers')}${covTable(s, 'Volunteer', 'Zoom Volunteers')}
     ${s.status === 'Cancelled' ? '' : progress(s) + report(s, s.slots, isSa())}
     <details><summary>${full ? 'Admin options' : 'Options'}</summary>
       ${full ? `<p class="mut" style="margin:6px 0">Session status changes by itself. Use these only for special cases.</p>
@@ -587,10 +595,13 @@ function vAdmin() {
         <button onclick="addDev('${s.id}')">Add devotee</button>
         ${missingDev(s).length ? `<button class="ghost" onclick="addAll('${s.id}')">Add all missing devotees (${missingDev(s).length})</button>` : ''}
         ${inactiveSlots(s).length ? `<button class="ghost" onclick="dropInact('${s.id}')">Cancel slots of inactive devotees (${inactiveSlots(s).length})</button>` : ''}` : ''}<br>`}
+      ${s.ruled ? `<button class="ghost" onclick="whoNot('${s.id}')">Devotees without a slot</button>` : ''}
       <button class="ghost" onclick="copyTimes('${s.id}')">Copy devotee timings</button>
       <button class="ghost" onclick="waS('${s.id}')">Share on WhatsApp</button>
       ${full ? `<button class="bad" onclick="delS('${s.id}')">Delete session</button>` : ''}</details>
     ${s.status === 'Cancelled' ? '' : cons(s)}</div>`;
+  const cardShort = s => `<div class="card"><h3 style="display:flex;justify-content:space-between;gap:8px;margin:0"><span>${esc(ttl(s))}</span>${togBtn(s)}</h3><span class="badge">${esc(stl(s))}</span> <span class="mut">${dtf(s.date)}, ${rng(s.start, s.end)}</span></div>`;
+  const card = s => cardOpen(s) ? cardFull(s) : cardShort(s);
   // cancelled sessions are kept in a closed section so old test records do not confuse the live ones
   const sorted = S.sessions.slice().sort((x, y) => byDate(y, x));
   const live = sorted.filter(s => s.status !== 'Cancelled'), canc = sorted.filter(s => s.status === 'Cancelled');
@@ -656,7 +667,7 @@ function vRequest() {
   <label>Start time (IST)</label>${tin('rst', '')}
   <label>Minutes for each devotee</label><input id="rper" type="number" inputmode="numeric" min="1" max="240" placeholder="for example 10">
   <label>Number of devotees in this session (leave blank for all)</label><input id="rcnt" type="number" inputmode="numeric" min="1" placeholder="Fill only to split a dashakam into parts">
-  <div id="rpv" class="mut" style="margin-top:10px"></div>
+  <div id="rpv" class="mut" style="margin-top:10px"></div><div id="rlist"></div>
   <p class="mut">The Zoom link comes from the course and the YouTube channel is common to all sessions (see the Links tab).</p>
   <button onclick="reqS()">Create session</button></div>`;
   courseRules();
@@ -703,6 +714,7 @@ function prevS() {
     else if (!p.eligible) t += 'Nobody is eligible yet.';
   }
   $('rpv').textContent = t;
+  $('rlist').innerHTML = p && p.list && p.list.length ? `<details><summary>Not eligible (${p.list.length})</summary><div style="overflow-x:auto"><table class="tb sm"><tr><th>Roll No</th><th>Name</th><th>Why</th></tr>${p.list.map(x => `<tr><td><b>${esc(x.roll)}</b></td><td>${esc(x.name)}</td><td>${esc(x.why)}</td></tr>`).join('')}</table></div></details>` : '';
 }
 async function reqS() {
   const x = { course: $('rc').value, date: $('rdt').value, start: pt($('rst').value), per: $('rper').value, count: $('rcnt').value, lesson: $('rles').value, type: $('rtype').value };
@@ -732,7 +744,7 @@ function reqCard() {
   const l = S.reqs || [];
   if (!l.length) return '';
   return `<div class="card"><h3>Slot requests (${l.length})</h3><p class="mut">These devotees are not in the session and ask to join. Approving adds the devotee at the end of the list and extends the session.</p>
-    <div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Session</th><th>Action</th></tr>${l.map(q => `<tr><td><b>${esc(q.roll)}</b> ${esc(q.name)}<br><span class="mut">Reason: ${esc(q.reason || '')}</span></td><td>${esc(ttl(q))}<br><span class="mut">${dtf(q.date)}, ${rng(q.start, q.end)}</span></td><td><button class="ok" style="margin:0 6px 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',true)">Approve</button><button class="bad" style="margin:0 0 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',false)">Reject</button></td></tr>`).join('')}</table></div>
+    <div style="overflow-x:auto"><table class="tb sm"><tr><th>Devotee</th><th>Session</th><th>Action</th></tr>${l.map(q => `<tr><td><b>${esc(q.roll)}</b> ${esc(q.name)}<br><span class="mut">Reason: ${esc(q.reason || '')}</span>${q.history ? `<br><span class="mut">History: ${esc(q.history)}</span>` : ''}</td><td>${esc(ttl(q))}<br><span class="mut">${dtf(q.date)}, ${rng(q.start, q.end)}</span></td><td><button class="ok" style="margin:0 6px 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',true)">Approve</button><button class="bad" style="margin:0 0 4px 0;padding:6px 12px" onclick="reqDec('${q.id}',false)">Reject</button></td></tr>`).join('')}</table></div>
     ${l.length > 1 ? `<button class="ok" onclick="reqAll()">Approve all (${l.length})</button>` : ''}</div>`;
 }
 async function reqDec(id, yes) {
@@ -754,6 +766,21 @@ function swapBlock(s) {
   if (w.sOut) h += `<p class="mut">Swap request sent to ${esc(w.sOut.name)} (${esc(w.sOut.roll)}), whose slot is at ${t12(w.sOut.start)}. Waiting for her answer.</p><button class="ghost" onclick="swapCancel('${w.sOut.id}')">Cancel request</button>`;
   else if (w.canSwap && !(w.sIn || []).length) h += `<br><button class="ghost" onclick="swapAsk('${s.id}')">Swap my slot</button>`;
   return h;
+}
+async function whoNot(id) {
+  try {
+    const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'notEligible', id }, cred)) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error);
+    const l = j.preview.list;
+    msg(l.length ? 'Devotees without a slot in this session (' + l.length + '):\n' + l.map(x => x.roll + ' ' + x.name + ': ' + x.why).join('\n') : 'Every devotee of the course has a slot in this session.');
+  } catch (e) { msg(e.message || 'Network problem. Please try again.', 1); }
+}
+// the devotee's own progress: the last dashakams and what comes next
+function progressCard() {
+  const l = S.progress || [];
+  if (!l.length) return '';
+  return `<div class="card"><h3>My progress</h3>${l.map(p => `<div style="margin-top:8px"><b>${esc(p.course)}</b>${p.items.length ? `<div style="overflow-x:auto"><table class="tb sm"><tr><th></th><th>One-to-One</th><th>IP</th></tr>${p.items.map(i => `<tr><td>${esc(i.label)}</td><td>${esc(i.one || '-')}</td><td>${esc(i.ip || '-')}</td></tr>`).join('')}</table></div>` : ''}${p.next ? `<p style="margin:6px 0">${esc(p.next)}</p>` : ''}</div>`).join('')}</div>`;
 }
 async function chooseSlot(sid) {
   const s = S.sessions.find(x => x.id == sid), ch = s.my.swap.exc.choices;
@@ -785,10 +812,10 @@ function vDevotee() {
     const mst = future && m.status === 'Now' ? 'Scheduled' : m.status;
     const turn = future ? 'Not started yet' : done ? 'This session is completed' : s.now ? `<b>${esc(s.now)}</b>` : (s.status === 'In Progress' ? 'Waiting for the next devotee' : 'Not started yet');
     const mine = mst === 'Scheduled' ? (!m.ready ? 'Waiting for confirmation' : future ? 'Upcoming session' : 'Waiting for your turn') : mst === 'Now' ? '<b>Your turn now. Please join.</b>' : mst === 'Done' ? 'Your slot is done' : mst === 'Missed' ? 'You missed your slot' : 'You marked Not Available';
-    const when = m.ready || mst !== 'Scheduled' ? `<b style="font-size:20px">${rng(m.start, m.end)}</b>${m.pstart && m.pstart !== m.start && mst === 'Scheduled' ? `<br><span class="mut">Revised. Earlier time was ${t12(m.pstart)}</span>` : ''}` : 'Will be shown once a teacher and a volunteer confirm';
+    const when = m.ready || mst !== 'Scheduled' ? `<b style="font-size:20px">${rng(m.start, m.end)}</b>${m.pstart && m.pstart !== m.start && mst === 'Scheduled' ? `<br><span class="mut">Revised. Earlier time was ${t12(m.pstart)}</span>` : ''}` : (s.type === 'IP' ? 'Will be shown once a volunteer confirms' : 'Will be shown once a teacher and a volunteer confirm');
     const dayTag = future ? ' (upcoming)' : s.date === today ? ' (today)' : '';
     return `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(future && s.status === 'In Progress' ? 'Confirmed' : s.status)}</span>
-      ${kv([['Date', dtf(s.date) + dayTag], ['Session time', rng(s.start, s.end)], ['Your approximate time', when], ['Now participating', turn], ['Your status', mine], ['Teacher', esc(m.teacher || '')], ['Zoom volunteer', esc(m.volunteer || '')],
+      ${kv([['Date', dtf(s.date) + dayTag], ['Session time', rng(s.start, s.end)], ['Your approximate time', when], ['Now participating', turn], ['Your status', mine], ['Teacher', s.type === 'IP' ? '' : esc(m.teacher || '')], ['Zoom volunteer', esc(m.volunteer || '')],
         ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : '']])}
       ${future ? '' : devProg(s)}
       ${mst === 'Scheduled' && !s.started && !done ? `<button class="bad" onclick="devNo('${s.id}')">Not Available</button>` : ''}
@@ -938,19 +965,24 @@ async function syncLive() {
 
 // Volunteers refresh every 30 seconds and devotees every 90 seconds (this keeps the progress and times up to date)
 let pollAt = 0;
-setInterval(async () => {
+const sessionLive = () => S && S.sessions.some(x => x.date === S.today && ['Confirmed', 'In Progress'].includes(x.status));
+function touch() { lastOk = new Date(); const e = $('upd'); if (e) e.textContent = 'Updated ' + lastOk.toLocaleTimeString('en-IN'); }
+async function tick(force) {
   if (!cred || !S || busy || slotPending > 0 || !['Devotee', 'Zoom Volunteer', 'Teacher', 'Coordinator'].includes(S.user.role) || document.hidden || !$('pop').hidden) return;
-  if (S.user.role === 'Devotee' && Date.now() - pollAt < 25000) return;
+  const gap = S.user.role === 'Devotee' ? 25000 : (sessionLive() ? 9000 : 28000);   // staff look every 10 seconds while a session runs
+  if (!force && Date.now() - pollAt < gap) return;
   pollAt = Date.now();
   try {
     const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'poll', ver: S.ver || '' }, cred)) });
     const j = await r.json();
-    if (j.same) return;   // nothing changed since the last time: nothing to draw
+    if (j.same) { touch(); return; }   // nothing changed since the last time: nothing to draw
     if (slotPending > 0) return;
-    if (j.ok && j.sessions && JSON.stringify([j.sessions, j.reqs, j.reqOpen]) !== JSON.stringify([S.sessions, S.reqs, S.reqOpen])) keepInputs(() => { S = j; render(); });
-    else if (j.ok && j.ver) S.ver = j.ver;
+    if (j.ok && j.sessions && JSON.stringify([j.sessions, j.reqs, j.reqOpen, j.progress]) !== JSON.stringify([S.sessions, S.reqs, S.reqOpen, S.progress])) { lastOk = new Date(); keepInputs(() => { S = j; render(); }); }
+    else if (j.ok && j.ver) { S.ver = j.ver; touch(); }
   } catch (e) {}
-}, 30000);
+}
+setInterval(() => tick(false), 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(true); });
 </script>
 </body>
 </html>
