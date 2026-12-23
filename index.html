@@ -151,7 +151,8 @@ async function loginRoll() {
   const roll = $('rl').value.trim();
   if (!roll) return msg('Please type your roll number', 1);
   cred = { roll };
-  if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
+  /* a devotee stays logged in on this device (only the roll number is kept); Logout removes it */
+  if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); localStorage.setItem('skbsRoll', roll); } catch (e) {} }
   else cred = null;
 }
 async function login() {
@@ -167,7 +168,7 @@ async function pickRole(r) {
   if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
   else { cred.as = prev; if (!had) cred = null; render(); }
 }
-function logout() { chooseView = null; cred = null; S = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = ''; try { sessionStorage.clear(); } catch (e) {} render(); }
+function logout() { chooseView = null; cred = null; S = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = ''; try { sessionStorage.clear(); localStorage.removeItem('skbsRoll'); } catch (e) {} render(); }
 const isAd = () => S.user.role === 'Super Admin' || S.user.role === 'Admin';
 const isAc = () => isAd() || S.user.role === 'Coordinator';
 const isSa = () => S.user.role === 'Super Admin';   // only the Super Admin (and the teacher of the devotee) sees the marks of the teachers
@@ -947,7 +948,11 @@ async function clearAll() {
 async function addC() { if (await call('addCourse', { name: $('cn').value.trim() })) msg('Course added'); }
 
 // Restore login after a page refresh
-try { const c = sessionStorage.getItem('c'); if (c) { cred = JSON.parse(c); call('data').then(ok => { if (!ok && !chooseView) { cred = null; render(); } }); } } catch (e) {}
+try {
+  let c = sessionStorage.getItem('c'), fromDevice = false;
+  if (!c) { const rl = localStorage.getItem('skbsRoll'); if (rl) { c = JSON.stringify({ roll: rl }); fromDevice = true; } }
+  if (c) { cred = JSON.parse(c); call('data').then(ok => { if (!ok && !chooseView) { cred = null; if (fromDevice) { try { localStorage.removeItem('skbsRoll'); } catch (e) {} } render(); } }); }
+} catch (e) {}
 render();
 
 // ---------- live YouTube video for devotees ----------
