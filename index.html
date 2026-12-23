@@ -60,8 +60,7 @@ a{color:var(--pri);font-weight:600}
 // 1) Paste your Apps Script Web App URL here after deploying
 const API = 'https://script.google.com/macros/s/AKfycbz8V6ehBJkwTXLtDIBFlxBJJGVPJAf7Cc4yKgbkG7L0Sf7kpx5f0OiPqg_RoewpNrj9/exec';
 
-const APP_VERSION = '2026-12-19.1';   // the same number is in Code.gs; a page with another number asks the person to reload
-const DUR = [15, 20, 30, 45, 60, 75, 90, 120];
+const APP_VERSION = '2026-12-20.1';   // the same number is in Code.gs; a page with another number asks the person to reload
 const ROLES = ['Coordinator', 'Teacher', 'Zoom Volunteer', 'Devotee'];
 let lastOk = null, chooseView = null, busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
 const $ = id => document.getElementById(id);
@@ -172,9 +171,6 @@ function logout() { chooseView = null; cred = null; S = null; tabSet = false; ta
 const isAd = () => S.user.role === 'Super Admin' || S.user.role === 'Admin';
 const isAc = () => isAd() || S.user.role === 'Coordinator';
 const isSa = () => S.user.role === 'Super Admin';   // only the Super Admin (and the teacher of the devotee) sees the marks of the teachers
-const opts = (role, blank) => (blank ? '<option value="">-- Select --</option>' : '') +
-  S.users.filter(u => u.role === role && u.status === 'Active').map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
-const durOpts = sel => DUR.map(x => `<option value="${x}" ${x == sel ? 'selected' : ''}>${x} minutes</option>`).join('');
 
 // when the server expects another version of this page, the person is asked to reload (a copy kept by the browser is the usual reason)
 function verBanner() {
@@ -347,7 +343,6 @@ function vMineT() {
 const inBlock = (z, c) => tmn(z.pstart) >= tmn(c.start) && tmn(z.pend) <= tmn(c.end);
 const extraSlots = s => (s.tslots || []).filter(z => !(s.mine || []).some(c => inBlock(z, c)));
 const blockList = (s, c) => c ? (s.tslots || []).filter(z => inBlock(z, c)) : extraSlots(s);
-const naBtn = (z, st) => `<button class="ghost" style="margin:4px 0 0;padding:6px 10px" onclick="notAtt('${z.id}')">${st || 'Did not attend under my slot'}</button>`;
 const NUMATTR = `type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" oninput="this.value=this.value.replace(/[^0-9]/g,'')"`;   // digits only, up to 2
 const isNum = v => /^\d{1,2}$/.test(v);
 // PST = eligible to become a PST, 1-1 = eligible to become a 1-1 teacher (ticks are saved with the mistakes; not ticked means no)
@@ -377,9 +372,6 @@ async function saveLive(id) {
   if (f === '') return msg('Please enter the final number of mistakes (0 if none).', 1);
   if (!isNum(a) || !isNum(f)) return msg('The mistakes must be numbers with digits only, for example 2.', 1);
   await call('markMany', { items: [{ slotId: id, ini: a, mistakes: f, remark: $('lr_' + id).value.trim(), pst: $('lp_' + id).checked, one: $('lo_' + id).checked }], live: true }, true);
-}
-async function notAtt(id) {
-  if (await ask('Did this devotee not attend under your slot? Any mistakes you entered for her are removed, and a volunteer will choose the teacher who conducted her.', { ok: 'Yes, did not attend' })) await call('notAttended', { slotId: id });
 }
 // devotees who are done but not marked yet and were not planned for this teacher: she marks only those she conducted
 function poolCards() {
@@ -596,6 +588,7 @@ function vAdmin() {
         ${missingDev(s).length ? `<button class="ghost" onclick="addAll('${s.id}')">Add all missing devotees (${missingDev(s).length})</button>` : ''}
         ${inactiveSlots(s).length ? `<button class="ghost" onclick="dropInact('${s.id}')">Cancel slots of inactive devotees (${inactiveSlots(s).length})</button>` : ''}` : ''}<br>`}
       ${s.ruled ? `<button class="ghost" onclick="whoNot('${s.id}')">Devotees without a slot</button>` : ''}
+      ${full ? `<button class="ghost" onclick="whyOrder('${s.id}')">Why this order?</button>` : ''}
       <button class="ghost" onclick="copyTimes('${s.id}')">Copy devotee timings</button>
       <button class="ghost" onclick="waS('${s.id}')">Share on WhatsApp</button>
       ${full ? `<button class="bad" onclick="delS('${s.id}')">Delete session</button>` : ''}</details>
@@ -753,6 +746,15 @@ async function reqDec(id, yes) {
   if (n !== null) await call('reqDecide', { reqId: id, approve: false, note: n.trim() });
 }
 async function reqAll() { if (await ask('Approve all ' + (S.reqs || []).length + ' requests? The devotees are added at the end of their sessions.', { ok: 'Approve all' })) await call('reqApproveAll'); }
+// who comes before me: the devotees ahead who are still waiting, so that I know after whom I recite
+function queueBlock(s) {
+  const q = (s.my || {}).queue;
+  if (!q) return '';
+  const b = q.before || [], last = b[b.length - 1];
+  const line = !b.length ? (s.started ? 'You are next. Please be ready, and unmute when the volunteer calls you.' : 'You are the first devotee. Please be ready at your time.')
+    : `Your turn comes after ${esc(last.roll)} ${esc(last.name)}. Be ready, and unmute to recite once ${esc(last.roll)}'s corrections are over.`;
+  return `<div style="margin:8px 0"><b>Each devotee: ${q.per} minutes</b>${b.length ? `<div style="overflow-x:auto"><table class="tb sm"><tr><th>Before you</th><th>Time</th></tr>${b.map(x => `<tr><td><b>${esc(x.roll)}</b> ${esc(x.name)}${x.now ? ' <span class="badge">on now</span>' : ''}</td><td>${t12(x.start)}</td></tr>`).join('')}</table></div>` : ''}<p style="margin:6px 0">${line}</p></div>`;
+}
 // swapping a slot with another devotee (both agreed): only before the session starts
 function swapBlock(s) {
   const w = (s.my || {}).swap;
@@ -774,6 +776,14 @@ async function whoNot(id) {
     if (!j.ok) throw new Error(j.error);
     const l = j.preview.list;
     msg(l.length ? 'Devotees without a slot in this session (' + l.length + '):\n' + l.map(x => x.roll + ' ' + x.name + ': ' + x.why).join('\n') : 'Every devotee of the course has a slot in this session.');
+  } catch (e) { msg(e.message || 'Network problem. Please try again.', 1); }
+}
+async function whyOrder(id) {
+  try {
+    const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'orderWhy', id }, cred)) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error);
+    msg('Why each devotee has her place:\n' + j.preview.list.map(x => x.order + '. ' + x.roll + ' ' + x.name + ': ' + x.why).join('\n'));
   } catch (e) { msg(e.message || 'Network problem. Please try again.', 1); }
 }
 // the devotee's own progress: the last dashakams and what comes next
@@ -817,7 +827,7 @@ function vDevotee() {
     return `<div class="card"><h3>${esc(ttl(s))}</h3><span class="badge">${esc(future && s.status === 'In Progress' ? 'Confirmed' : s.status)}</span>
       ${kv([['Date', dtf(s.date) + dayTag], ['Session time', rng(s.start, s.end)], ['Your approximate time', when], ['Now participating', turn], ['Your status', mine], ['Teacher', s.type === 'IP' ? '' : esc(m.teacher || '')], ['Zoom volunteer', esc(m.volunteer || '')],
         ['Zoom', s.zoom ? `<a href="${esc(s.zoom)}" target="_blank" rel="noopener">Open Zoom link</a>` : '']])}
-      ${future ? '' : devProg(s)}
+      ${queueBlock(s)}${future ? '' : devProg(s)}
       ${mst === 'Scheduled' && !s.started && !done ? `<button class="bad" onclick="devNo('${s.id}')">Not Available</button>` : ''}
       ${mst === 'Not Available' && !s.started && !done ? `<button class="ok" onclick="devYes('${s.id}')">I am available</button>` : ''}
       ${s.started && !done && (mst === 'Scheduled' || mst === 'Not Available') ? '<p class="mut">The session has started, so your availability can no longer be changed.</p>' : ''}${swapBlock(s)}</div>`;
@@ -885,31 +895,37 @@ function vLinks() {
     <button onclick="call('setLinks',{types:$('stp').value.trim()}).then(ok=>ok&&msg('Saved'))">Save session types</button>
     <p class="mut">The first one is chosen by default. Each kind of session can have its own session for the same dashakam, with every devotee again.</p></div>
   <div class="card"><h3>Starting order of devotees</h3>
-    <p class="mut">Optional. Type the roll numbers in the order you want for one dashakam or chapter, separated by spaces, commas or new lines. They come first in this order. All other devotees follow by fewest mistakes. Leave empty and save to remove.</p>
+    <p class="mut">Optional. Normally the order follows the mistakes of the earlier session. Use this only for a special case: type the roll numbers in the order you want for one dashakam and one session type, separated by spaces, commas or new lines. They come first in this order; all the other devotees follow by roll number. ${isSa() ? 'Only you, as Super Admin, can delete a saved order.' : 'Only the Super Admin can delete a saved order.'}</p>
     <label>Course</label><select id="oc" onchange="ordFill()">${S.courses.filter(c => c.active).map(c => `<option>${esc(c.name)}</option>`).join('')}</select>
+    <label>Session type</label><select id="ot" onchange="ordFill()">${(S.types || ['One on one session']).map(x => `<option value="${esc(x)}">${esc(typeLabel(x))}</option>`).join('')}</select>
     <label>Dashakam or chapter number</label><input id="on" type="number" inputmode="numeric" min="1" oninput="ordFill()">
     <label>Roll numbers in order</label><textarea id="orl" placeholder="SN0194 SN0217 SN0185 ..."></textarea>
     <div class="mut" id="ocnt"></div>
     <button onclick="saveOrd()">Save order</button>
-    ${(S.orders || []).length ? `<details><summary>Saved orders (${S.orders.length})</summary><table class="tb sm"><tr><th>Course</th><th>Number</th><th>Rolls</th><th></th></tr>${S.orders.map((o, i) => `<tr><td>${esc(o.course)}</td><td>${o.lesson}</td><td>${o.rolls.split(' ').length}</td><td><button class="ghost" style="margin:0;padding:6px 12px" onclick="editOrd(${i})">Edit</button></td></tr>`).join('')}</table></details>` : ''}</div>
+    ${(S.orders || []).length ? `<details open><summary>Saved orders (${S.orders.length})</summary><table class="tb sm"><tr><th>Course</th><th>Type</th><th>Number</th><th>Rolls</th><th></th></tr>${S.orders.map((o, i) => `<tr><td>${esc(o.course)}</td><td>${esc(typeLabel(o.type))}</td><td>${o.lesson}</td><td>${o.rolls.split(' ').length}</td><td><button class="ghost" style="margin:0 6px 4px 0;padding:6px 12px" onclick="editOrd(${i})">Edit</button>${isSa() ? `<button class="bad" style="margin:0 0 4px 0;padding:6px 12px" onclick="delOrd(${i})">Delete</button>` : ''}</td></tr>`).join('')}</table></details>` : ''}</div>
   <div class="card"><h3>Courses: Zoom link and number of ${'dashakams or chapters'}</h3>${S.courses.filter(c => c.active).map(c => `<div style="border-top:1px solid var(--line);margin-top:10px"><b>${esc(c.name)}</b>
     <label>Zoom link</label><input id="zl_${c.id}" value="${esc(c.zoom || '')}" placeholder="https://zoom.us/j/...">
     <label>Highest ${lessonWordC(c.name).toLowerCase()} number (for example 100)</label><input id="ln_${c.id}" type="number" inputmode="numeric" min="1" value="${c.lessons || ''}">
     <button onclick="call('setLinks',{courseId:'${c.id}',zoom:$('zl_${c.id}').value.trim(),lessons:$('ln_${c.id}').value.trim()}).then(ok=>ok&&msg('Saved'))">Save</button></div>`).join('')}</div>`;
 }
 function ordFill() {
-  const c = $('oc').value, n = +$('on').value;
-  const o = (S.orders || []).find(x => x.course === c && x.lesson === n);
+  const c = $('oc').value, t = $('ot').value, n = +$('on').value;
+  const o = (S.orders || []).find(x => x.course === c && x.lesson === n && x.type === t);
   $('orl').value = o ? o.rolls : '';
-  $('ocnt').textContent = o ? o.rolls.split(' ').length + ' roll numbers saved' : (n ? 'No order saved for this number' : '');
+  $('ocnt').textContent = o ? o.rolls.split(' ').length + ' roll numbers saved' : (n ? 'No order saved for this number and type' : '');
 }
 function editOrd(i) {
   const o = S.orders[i];
-  $('oc').value = o.course; $('on').value = o.lesson; ordFill();
+  $('oc').value = o.course; $('ot').value = o.type; $('on').value = o.lesson; ordFill();
   $('orl').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
+async function delOrd(i) {
+  const o = S.orders[i];
+  if (await ask('Delete the saved order for ' + o.course + ', ' + lessonLabel(o.course, o.lesson) + ', ' + typeLabel(o.type) + '? That session will then follow the mistakes of the earlier session.', { ok: 'Delete' })) await call('setOrder', { course: o.course, lesson: o.lesson, type: o.type, rolls: '' });
+}
 async function saveOrd() {
-  const x = { course: $('oc').value, lesson: $('on').value, rolls: $('orl').value };
+  const x = { course: $('oc').value, type: $('ot').value, lesson: $('on').value, rolls: $('orl').value };
+  if (!x.rolls.trim()) return msg('Please type the roll numbers. Only the Super Admin can delete a saved order, with its Delete button.', 1);
   if (!x.lesson) return msg('Please type the dashakam or chapter number', 1);
   await call('setOrder', x);
 }
