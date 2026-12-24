@@ -60,7 +60,7 @@ a{color:var(--pri);font-weight:600}
 // 1) Paste your Apps Script Web App URL here after deploying
 const API = 'https://script.google.com/macros/s/AKfycbz8V6ehBJkwTXLtDIBFlxBJJGVPJAf7Cc4yKgbkG7L0Sf7kpx5f0OiPqg_RoewpNrj9/exec';
 
-const APP_VERSION = '2026-12-20.1';   // the same number is in Code.gs; a page with another number asks the person to reload
+const APP_VERSION = '2026-12-23.1';   // the same number is in Code.gs; a page with another number asks the person to reload
 const ROLES = ['Coordinator', 'Teacher', 'Zoom Volunteer', 'Devotee'];
 let lastOk = null, chooseView = null, busy = false, waitT = null, tabSet = false, cred = null, S = null, tab = 'sessions', regView = false, regMsg = '', mineCourse = '';
 const $ = id => document.getElementById(id);
@@ -151,8 +151,7 @@ async function loginRoll() {
   const roll = $('rl').value.trim();
   if (!roll) return msg('Please type your roll number', 1);
   cred = { roll };
-  /* a devotee stays logged in on this device (only the roll number is kept); Logout removes it */
-  if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); localStorage.setItem('skbsRoll', roll); } catch (e) {} }
+  if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
   else cred = null;
 }
 async function login() {
@@ -168,7 +167,7 @@ async function pickRole(r) {
   if (await call('data')) { try { sessionStorage.setItem('c', JSON.stringify(cred)); } catch (e) {} }
   else { cred.as = prev; if (!had) cred = null; render(); }
 }
-function logout() { chooseView = null; cred = null; S = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = ''; try { sessionStorage.clear(); localStorage.removeItem('skbsRoll'); } catch (e) {} render(); }
+function logout() { chooseView = null; cred = null; S = null; tabSet = false; tab = 'sessions'; liveId = ''; liveVid = ''; $('liveBox').hidden = true; $('liveBox').innerHTML = ''; try { sessionStorage.clear(); } catch (e) {} render(); }
 const isAd = () => S.user.role === 'Super Admin' || S.user.role === 'Admin';
 const isAc = () => isAd() || S.user.role === 'Coordinator';
 const isSa = () => S.user.role === 'Super Admin';   // only the Super Admin (and the teacher of the devotee) sees the marks of the teachers
@@ -254,7 +253,7 @@ const tin = (id, val, lo, hi) => `<input id="${id}" type="text" autocomplete="of
 
 const lessonWordC = c => /narayaneeyam/i.test(c) ? 'Dashakam' : /gita/i.test(c) ? 'Chapter' : 'Lesson';
 const lessonLabel = (c, n) => !n ? '' : (/narayaneeyam/i.test(c) ? 'Dashakam ' : /gita/i.test(c) ? 'Chapter ' : 'Lesson ') + n;
-const ttl2 = s => s.course + ' | ' + (/narayaneeyam/i.test(s.course) ? 'Dashakam' : /gita/i.test(s.course) ? 'Chapter' : 'Lesson') + ' ' + s.lesson + ' | ' + (s.type || 'One on one session');
+const ttl2 = s => s.course + ' | ' + (/narayaneeyam/i.test(s.course) ? 'Dashakam' : /gita/i.test(s.course) ? 'Chapter' : 'Lesson') + ' ' + s.lesson + ' | ' + (!s.type || s.type === 'One on one session' ? 'One-on-One session' : s.type) + ' | ' + String(s.date).slice(0, 4);
 const typeLabel = t => t === 'One on one session' ? 'One-to-One' : t;
 const ttl = s => s.course + (s.lesson ? ' - ' + lessonLabel(s.course, s.lesson) : '') + (s.type ? ' - ' + typeLabel(s.type) : '') + (s.parts > 1 && s.part ? ' - Part ' + s.part : '');
 const SLL = { 'Scheduled': 'Waiting', 'Now': 'Now', 'Done': 'Done', 'Missed': 'Missed the slot', 'Not Available': 'Not available' };
@@ -890,7 +889,7 @@ function vLinks() {
     <button onclick="call('setLinks',{ytChannel:$('ytc').value.trim()}).then(ok=>ok&&msg('YouTube channel saved'))">Save channel</button>
     <table class="kv"><tr><th>Finding the video by title</th><td>${yt0.key ? 'Ready' : 'Not set up yet'}</td></tr></table>
     ${yt0.key ? '' : '<p class="mut">Without the setup, devotees see the channel\'s live stream. To pick the video by its title, add a YouTube API key in Apps Script (Project Settings, Script properties, name YOUTUBE_API_KEY).</p>'}
-    <p class="mut">The app finds each session's video by its title. Start the title like this: Sriman Narayaneeyam | Dashakam 59 | One on one session (the dashakam number changes for every session).</p></div>
+    <p class="mut">The app finds each session's video by its title. Start the title like this: Sriman Narayaneeyam | Dashakam 62 | One-on-One session | 2026 (the dashakam number and the year change; for an IP session write IP in place of One-on-One session).</p></div>
   <div class="card"><h3>Session types</h3>
     <label>Kinds of session for one dashakam or chapter, separated by commas</label><input id="stp" value="${esc((S.types || ['One on one session']).join(', '))}" placeholder="One on one session">
     <button onclick="call('setLinks',{types:$('stp').value.trim()}).then(ok=>ok&&msg('Saved'))">Save session types</button>
@@ -948,27 +947,25 @@ async function clearAll() {
 async function addC() { if (await call('addCourse', { name: $('cn').value.trim() })) msg('Course added'); }
 
 // Restore login after a page refresh
-try {
-  let c = sessionStorage.getItem('c'), fromDevice = false;
-  if (!c) { const rl = localStorage.getItem('skbsRoll'); if (rl) { c = JSON.stringify({ roll: rl }); fromDevice = true; } }
-  if (c) { cred = JSON.parse(c); call('data').then(ok => { if (!ok && !chooseView) { cred = null; if (fromDevice) { try { localStorage.removeItem('skbsRoll'); } catch (e) {} } render(); } }); }
-} catch (e) {}
+try { const c = sessionStorage.getItem('c'); if (c) { cred = JSON.parse(c); call('data').then(ok => { if (!ok && !chooseView) { cred = null; render(); } }); } } catch (e) {}
 render();
 
 // ---------- live YouTube video for devotees ----------
 let liveId = '', liveVid = '', liveAt = 0;
 const ytId = u => { const m = /(?:v=|youtu\.be\/|embed\/|live\/)([\w-]{11})/.exec(u || ''); return m ? m[1] : ''; };
-function showVideo(src, openUrl) {
+function showVideo(src, openUrl, title) {
   if (liveVid === src) return;
   liveVid = src;
   const b = $('liveBox');
-  b.innerHTML = `<main><div class="card"><b>Live video</b><div class="vid"><iframe src="${src}" allow="accelerometer; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>${openUrl ? `<p style="margin:8px 0 0"><a href="${openUrl}" target="_blank" rel="noopener">Open in YouTube</a></p>` : ''}</div></main>`;
+  b.innerHTML = `<main><div class="card"><b>Live video</b>${title ? ' <span class="mut">' + esc(title) + '</span>' : ''}<div class="vid"><iframe src="${src}" allow="accelerometer; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>${openUrl ? `<p style="margin:8px 0 0"><a href="${openUrl}" target="_blank" rel="noopener">Open in YouTube</a></p>` : ''}</div></main>`;
   b.hidden = false;
 }
 async function syncLive() {
   const b = $('liveBox');
-  if (!S || S.user.role !== 'Devotee') { b.hidden = true; return; }
-  const s = S.sessions.find(x => x.my && x.date === S.today && ['Confirmed', 'In Progress'].includes(x.status));
+  if (!S || !['Devotee', 'Teacher', 'Zoom Volunteer'].includes(S.user.role)) { b.hidden = true; return; }
+  // the session of today that this person takes part in: a devotee in her slot, a teacher or volunteer in the time she confirmed
+  const mine = x => S.user.role === 'Devotee' ? !!x.my : ((x.mine || []).length > 0 || (x.tslots || []).length > 0);
+  const s = S.sessions.find(x => mine(x) && x.date === S.today && ['Confirmed', 'In Progress'].includes(x.status));
   if (!s) { b.hidden = true; b.innerHTML = ''; liveVid = ''; liveId = ''; return; }
   const own = ytId(s.youtube);
   if (own) { liveId = s.id; showVideo('https://www.youtube.com/embed/' + own + '?rel=0', 'https://www.youtube.com/watch?v=' + own); return; }
@@ -978,7 +975,7 @@ async function syncLive() {
   try {
     const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'live', id: s.id }, cred)) });
     const j = await r.json(), l = j.live || {};
-    if (l.videoId) showVideo('https://www.youtube.com/embed/' + l.videoId + '?rel=0', 'https://www.youtube.com/watch?v=' + l.videoId);
+    if (l.videoId) showVideo('https://www.youtube.com/embed/' + l.videoId + '?rel=0', 'https://www.youtube.com/watch?v=' + l.videoId, l.title);
     else if (l.state === 'channel' && l.channel) showVideo('https://www.youtube.com/embed/live_stream?channel=' + l.channel, 'https://www.youtube.com/channel/' + l.channel + '/live');
     else b.hidden = true;
   } catch (e) { b.hidden = true; }
